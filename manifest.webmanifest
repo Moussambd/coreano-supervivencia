@@ -1,7 +1,7 @@
 {
   "name": "Coreano de supervivencia",
   "short_name": "Coreano",
-  "description": "Frases y tarjetas en coreano para Seúl. Funciona sin conexión tras la primera visita.",
+  "description": "Coreano de supervivencia para Seúl: frases, traductor, conversación, estudiar, gramática y cámara. Funciona sin conexión tras la primera visita.",
   "lang": "es",
   "dir": "ltr",
   "id": ".",
@@ -20,6 +20,30 @@
   "background_color": "#eef2f7",
   "theme_color": "#0047a0",
   "shortcuts": [
+    {
+      "name": "Traductor",
+      "short_name": "Traductor",
+      "url": "./?tab=traductor",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Conversación",
+      "short_name": "Conversación",
+      "url": "./?tab=conversacion",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
     {
       "name": "Tarjetas especiales",
       "short_name": "Especiales",

@@ -1,8 +1,35 @@
 # Coreano de supervivencia — app instalable (GitHub Pages)
 
-1714 tarjetas y frases en coreano para Seúl, con buscador y altavoz.
-Tras abrirla una vez con internet, funciona en modo avión y se instala
-en Android como una app más.
+La app entera: 1714 tarjetas y frases en coreano para Seúl,
+traductor español↔coreano, conversación de un toque, estudiar,
+pronunciar con nota, gramática jugando (18 lecciones) y cámara.
+Tras abrirla una vez con internet, se instala en Android como una
+app más y funciona en modo avión.
+
+Abajo lleva las pestañas: **Frases, Traductor, Conversación,
+Especiales, Favoritos y Más** (Estudiar, Pronunciar, Gramática y
+Cámara).
+
+## Qué funciona sin conexión
+
+Las frases, las tarjetas especiales, el buscador, las favoritas,
+«En grande», el altavoz (voz coreana del propio móvil), estudiar
+con tarjetas y la gramática jugando.
+
+## Qué necesita internet
+
+- **Traductor y conversación**: traducen por MyMemory, un servicio
+  gratuito sin clave. Tiene una cuota diaria gratuita por conexión:
+  si se agota, la app lo dice claro, ofrece la frase del catálogo
+  más parecida y al día siguiente vuelve a funcionar. Las
+  traducciones ya hechas quedan guardadas en el móvil.
+- **Cámara**: lee la foto con OCR gratuito (Tesseract) y la traduce
+  con MyMemory. Puede tardar unos segundos y fallar con letra
+  pequeña o reflejos; si no lee, puedes escribir el texto a mano en
+  la misma pestaña. En la app de Muse la cámara lee con IA y
+  acierta más.
+- **Micrófono** (dictar, conversación, pronunciar): depende del
+  móvil; en Android suele necesitar internet.
 
 ## Cómo publicarla (una sola vez)
 
@@ -20,6 +47,11 @@ en Android como una app más.
    `https://TU-USUARIO.github.io/coreano-de-supervivencia/`
    (TU-USUARIO es tu nombre de usuario de GitHub).
 
+Si ya tenías publicada una copia anterior, no hace falta crear nada:
+sube los archivos de este ZIP otra vez al mismo repositorio,
+sustituyendo los viejos, y la app del móvil se actualiza sola la
+siguiente vez que la abras con internet.
+
 ## Cómo instalarla en el móvil
 
 1. Abre esa dirección en **Chrome** en tu Android, con internet.
@@ -31,13 +63,6 @@ en Android como una app más.
    sin barra del navegador. Espera a ver
    «Guardada en el móvil: ya funciona sin conexión».
 4. Ya está: a partir de ahí abre en modo avión, sin internet.
-
-## Qué funciona sin conexión
-
-Las tarjetas especiales, las 1.698 frases, el buscador, las favoritas,
-«En grande» y el altavoz (voz coreana del propio móvil).
-El traductor libre, el micrófono y la cámara siguen en la app de Muse
-y necesitan internet.
 
 ## Para actualizarla
 
