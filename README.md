@@ -1,6 +1,6 @@
 # Coreano de supervivencia — app instalable (GitHub Pages)
 
-La app entera: 1714 tarjetas y frases en coreano para Seúl,
+La app entera: 1725 tarjetas y frases en coreano para Seúl,
 traductor español↔coreano, conversación de un toque y entre dos
 móviles (sala con código/enlace), estudiar, pronunciar con nota,
 gramática jugando (18 lecciones) y cámara.

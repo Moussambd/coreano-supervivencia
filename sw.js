@@ -6,7 +6,7 @@
    cámara llaman a servicios gratuitos por internet (MyMemory, un
    broker MQTT público y el OCR de Tesseract): esas llamadas nunca
    se guardan en la copia. */
-const CACHE = "coreano-2026-12-26-1714-v5";
+const CACHE = "coreano-2026-12-26-1725-v6";
 const FILES = [
   "./",
   "./index.html",
