@@ -1,8 +1,9 @@
 # Coreano de supervivencia — app instalable (GitHub Pages)
 
 La app entera: 1714 tarjetas y frases en coreano para Seúl,
-traductor español↔coreano, conversación de un toque, estudiar,
-pronunciar con nota, gramática jugando (18 lecciones) y cámara.
+traductor español↔coreano, conversación de un toque y entre dos
+móviles (sala con código/enlace), estudiar, pronunciar con nota,
+gramática jugando (18 lecciones) y cámara.
 Tras abrirla una vez con internet, se instala en Android como una
 app más y funciona en modo avión.
 
@@ -18,6 +19,19 @@ con tarjetas y la gramática jugando.
 
 ## Qué necesita internet
 
+- **Conversación entre dos móviles**: en la pestaña Conversación,
+  «Entre dos móviles». Uno crea la sala y comparte el enlace (o el
+  código, o enseña el QR grande que sale en pantalla para
+  escanearlo con la cámara); el otro lo abre en su móvil, elige
+  su idioma y entra.
+  Cada uno habla o escribe en su idioma y al otro le llega
+  traducido y leído en voz alta. Necesita internet en los dos
+  móviles y que los dos estén dentro a la vez: los mensajes van
+  cifrados con el código (AES-GCM) por un servicio público
+  gratuito (MQTT) que no puede leerlos ni los guarda. El código
+  es secreto: quien lo tenga puede entrar y leer la sala, así que
+  no lo publiques ni mandes datos sensibles (para traducir, el
+  texto pasa por MyMemory).
 - **Traductor y conversación**: traducen por MyMemory, un servicio
   gratuito sin clave. Tiene una cuota diaria gratuita por conexión:
   si se agota, la app lo dice claro, ofrece la frase del catálogo

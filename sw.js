@@ -2,10 +2,11 @@
    Primera visita con internet = todo guardado en el móvil.
    Después se reabre en modo avión. Con internet, la página se
    actualiza sola (red primero) y el resto se refresca detrás.
-   El traductor, la conversación y la cámara llaman a servicios
-   gratuitos por internet (MyMemory y el OCR de Tesseract): esas
-   llamadas nunca se guardan en la copia. */
-const CACHE = "coreano-2026-12-26-1714-v3";
+   El traductor, la conversación, la sala entre dos móviles y la
+   cámara llaman a servicios gratuitos por internet (MyMemory, un
+   broker MQTT público y el OCR de Tesseract): esas llamadas nunca
+   se guardan en la copia. */
+const CACHE = "coreano-2026-12-26-1714-v4";
 const FILES = [
   "./",
   "./index.html",
