@@ -325,25 +325,65 @@ function hablar(texto,lang,rate,onDone){
 }
 function pararVoz(){try{if('speechSynthesis' in window)speechSynthesis.cancel();}catch(e){}}
 
-/* Micrófono (dictado corto) */
+/* Micrófono (dictado corto). Cada dictado es nuevo y se cierra del
+   todo al terminar: si el reconocimiento anterior quedara abierto,
+   el siguiente «Hablar» fallaría y parecería que ya no deja enviar.
+   Vigilante incluido: si el navegador no responde ni termina en
+   25 s, se aborta y se avisa, nunca se queda «Escuchando…». */
 var dictRec=null;
 function recognitionCtor(){return window.SpeechRecognition||window.webkitSpeechRecognition||null;}
-function stopDictation(){if(dictRec){try{dictRec.stop();}catch(e){}dictRec=null;}}
+function stopDictation(){
+  if(dictRec){
+    var rec=dictRec;dictRec=null;
+    try{rec.abort();}catch(e){try{rec.stop();}catch(e2){}}
+  }
+}
 function dictar(lang,onText,onError,onState){
   var Ctor=recognitionCtor();
   if(!Ctor){onError('Este navegador no permite dictar por micrófono dentro de la app. Prueba con Chrome en Android; en iPhone, el dictado del teclado también te sirve para escribir.');return;}
+  stopDictation();
   try{
     var rec=new Ctor();
     rec.lang=lang;rec.interimResults=false;rec.maxAlternatives=1;
-    rec.onresult=function(ev){var t=ev.results[0]&&ev.results[0][0]?ev.results[0][0].transcript:'';if(t)onText(t);};
+    var finished=false;
+    var watchdog=setTimeout(function(){
+      if(finished)return;
+      finished=true;
+      if(dictRec===rec)dictRec=null;
+      try{rec.abort();}catch(e){}
+      if(onState)onState(false);
+      onError('El micrófono no ha respondido esta vez. Toca «Hablar» otra vez o escribe el texto.');
+    },25000);
+    function finish(){
+      if(finished)return false;
+      finished=true;
+      clearTimeout(watchdog);
+      if(dictRec===rec)dictRec=null;
+      return true;
+    }
+    rec.onresult=function(ev){
+      var t=ev.results[0]&&ev.results[0][0]?ev.results[0][0].transcript:'';
+      if(!t)return;
+      if(!finish())return;
+      try{rec.stop();}catch(e){}
+      if(onState)onState(false);
+      onText(t);
+    };
     rec.onerror=function(ev){
+      if(!finish())return;
       if(onState)onState(false);
       if(ev.error==='not-allowed'||ev.error==='service-not-allowed')onError('El micrófono está bloqueado. Dale permiso al navegador en los ajustes del móvil y vuelve a intentarlo.');
       else if(ev.error==='network')onError('El micrófono de este móvil necesita internet para entenderte y ahora no hay conexión. Escribe el texto o busca entre las frases, que funcionan sin conexión.');
       else if(ev.error==='no-speech')onError('No se ha oído nada. Acércate al móvil y repítelo.');
       else if(ev.error!=='aborted')onError('El micrófono falló esta vez. Inténtalo de nuevo.');
     };
-    rec.onend=function(){if(dictRec===rec)dictRec=null;if(onState)onState(false);};
+    rec.onend=function(){
+      if(dictRec===rec)dictRec=null;
+      if(finished)return;
+      finished=true;
+      clearTimeout(watchdog);
+      if(onState)onState(false);
+    };
     dictRec=rec;
     if(onState)onState(true);
     rec.start();
@@ -485,12 +525,21 @@ function romanizeHangul(text){
 }
 function hasHangul(t){return /[가-힣]/.test(t||'');}
 
-/* ---------- Traducción: catálogo/caché → MyMemory ----------
-   MyMemory es gratuito y sin clave; su cuota anónima diaria es por
-   conexión. Si se agota o no hay red, se dice claro y se ofrece la
-   frase del catálogo más parecida: nunca se inventa una traducción.
-   El número se respeta: el coreano no marca singular/plural, así que
-   si MyMemory inventa «una» o pierde un «dos», se descarta. */
+/* ---------- Traducción: catálogo/caché → MyMemory → Google ----------
+   MyMemory es gratuito y sin clave, pero su cuota anónima diaria es
+   por conexión (IP): en una red móvil compartida se agota sin que tú
+   hayas traducido casi nada, y entonces ya no dejaba enviar más
+   mensajes en la sala aunque la otra persona sí podía (fallo real
+   del 26-12-2026: primer mensaje sí, los demás no). Por eso hay un
+   segundo traductor de respaldo (Google, gratuito y con CORS
+   abierto, verificado el 26-12-2026): si MyMemory agota su cuota o
+   falla, se traduce por el respaldo y la conversación sigue. Si
+   MyMemory dice que no queda cuota, se salta durante 6 horas para
+   no esperar en cada mensaje. Solo si fallan los dos se dice claro
+   y se ofrece la frase del catálogo más parecida: nunca se inventa
+   una traducción. El número se respeta en los dos: el coreano no
+   marca singular/plural, así que si un traductor inventa «una» o
+   pierde un «dos», su resultado se descarta y se prueba el otro. */
 var trCache=storeGet('coreano-traducciones-v2',{});
 function cacheKey(t){return norm(t);}
 function instantTranslation(text){
@@ -553,6 +602,46 @@ function closestPhrase(text,from){
   }
   return bestScore>0?best:null;
 }
+function fetchJsonTimeout(url,ms){
+  var ctrl=('AbortController' in window)?new AbortController():null;
+  var timer=ctrl?setTimeout(function(){ctrl.abort();},ms):null;
+  function done(){if(timer){clearTimeout(timer);timer=null;}}
+  return fetch(url,ctrl?{signal:ctrl.signal}:{}).then(function(res){
+    done();
+    return res.json().catch(function(){return null;});
+  }).catch(function(){done();return null;});
+}
+function translationOk(out,text,from,to){
+  return typeof out==='string'&&!!out.trim()
+    &&out.trim().toLowerCase()!==text.trim().toLowerCase()
+    &&(to==='ko'?hasHangul(out):!hasHangul(out))
+    &&numberOk(out.trim(),text,from);
+}
+/* Cada vía devuelve {translation,provider}, {quota:true} si MyMemory
+   agotó su cuota, o null si falló: la cadena prueba la siguiente. */
+function viaMyMemory(text,from,to){
+  var url='https://api.mymemory.translated.net/get?q='+encodeURIComponent(text.trim())+'&langpair='+from+'|'+to;
+  return fetchJsonTimeout(url,6000).then(function(data){
+    var out=data&&data.responseData?data.responseData.translatedText:'';
+    if(typeof out==='string'&&/USED ALL AVAILABLE FREE|MYMEMORY WARNING/i.test(out)){
+      storeSet('coreano-mymemory-cuota',Date.now());
+      return{quota:true};
+    }
+    if(String(data&&data.responseStatus)==='200'&&translationOk(out,text,from,to)){
+      return{translation:out.trim(),provider:'MyMemory'};
+    }
+    return null;
+  });
+}
+function viaGoogle(text,from,to){
+  var url='https://translate.googleapis.com/translate_a/single?client=gtx&sl='+from+'&tl='+to+'&dt=t&q='+encodeURIComponent(text.trim());
+  return fetchJsonTimeout(url,6000).then(function(data){
+    var parts=data&&data[0]?data[0]:null;
+    if(!parts||!parts.length)return null;
+    var out=parts.map(function(p){return p&&p[0]?p[0]:'';}).join('');
+    return translationOk(out,text,from,to)?{translation:out.trim(),provider:'Google'}:null;
+  });
+}
 /* Devuelve una promesa: {translation,romanization,provider} o lanza
    un Error con el motivo en español, listo para enseñar. */
 function translateText(text,from){
@@ -564,30 +653,33 @@ function translateText(text,from){
     return Promise.reject(new Error('Estás sin conexión: la traducción libre necesita internet.'));
   }
   var to=from==='es'?'ko':'es';
-  var url='https://api.mymemory.translated.net/get?q='+encodeURIComponent(text.trim())+'&langpair='+from+'|'+to;
-  var ctrl=('AbortController' in window)?new AbortController():null;
-  var timer=ctrl?setTimeout(function(){ctrl.abort();},9000):null;
-  return fetch(url,ctrl?{signal:ctrl.signal}:{}).then(function(res){
-    if(timer)clearTimeout(timer);
-    return res.json().catch(function(){return null;});
-  }).then(function(data){
-    var out=data&&data.responseData?data.responseData.translatedText:'';
-    if(typeof out==='string'&&/USED ALL AVAILABLE FREE|MYMEMORY WARNING/i.test(out)){
-      throw new Error('MyMemory, el traductor gratuito de esta copia, ha agotado las traducciones gratis de hoy para tu conexión. Mañana vuelve a funcionar; mientras, aquí tienes la frase de la app más parecida:');
-    }
-    var ok=typeof out==='string'&&out.trim()&&String(data&&data.responseStatus)==='200'
-      &&out.trim().toLowerCase()!==text.trim().toLowerCase()
-      &&(to==='ko'?hasHangul(out):!hasHangul(out))
-      &&numberOk(out.trim(),text,from);
-    if(!ok)throw new Error('No se pudo traducir eso ahora mismo. Revisa tu conexión e inténtalo otra vez; las frases de la app siguen funcionando.');
-    var translation=out.trim();
-    var romanization=from==='es'?romanizeHangul(translation):'';
-    rememberTranslation(text,{from:from,translation:translation,romanization:romanization});
-    return{translation:translation,romanization:romanization,provider:'MyMemory'};
-  }).catch(function(err){
-    if(timer)clearTimeout(timer);
-    if(err&&err.message&&/MyMemory|No se pudo/.test(err.message))throw err;
-    throw new Error('No se pudo traducir ahora mismo. Revisa tu conexión e inténtalo otra vez; las frases de la app siguen funcionando.');
+  function finish(r){
+    var romanization=from==='es'?romanizeHangul(r.translation):'';
+    rememberTranslation(text,{from:from,translation:r.translation,romanization:romanization});
+    return{translation:r.translation,romanization:romanization,provider:r.provider};
+  }
+  function fail(quota){
+    throw new Error(quota
+      ?'El traductor gratuito ha agotado las traducciones de hoy para tu conexión y el de respaldo tampoco ha respondido. Revisa tu internet e inténtalo otra vez en un momento; las frases de la app siguen funcionando.'
+      :'No se pudo traducir ahora mismo. Revisa tu conexión e inténtalo otra vez; las frases de la app siguen funcionando.');
+  }
+  /* Si MyMemory agotó su cuota hace poco, directo al respaldo. */
+  var quotaAt=Number(storeGet('coreano-mymemory-cuota',0))||0;
+  if(Date.now()-quotaAt<6*60*60*1000){
+    return viaGoogle(text,from,to).then(function(g){
+      if(g)return finish(g);
+      return viaMyMemory(text,from,to).then(function(r){
+        if(r&&r.translation)return finish(r);
+        fail(true);
+      });
+    });
+  }
+  return viaMyMemory(text,from,to).then(function(r){
+    if(r&&r.translation)return finish(r);
+    return viaGoogle(text,from,to).then(function(g){
+      if(g)return finish(g);
+      fail(!!(r&&r.quota));
+    });
   });
 }
 
@@ -595,7 +687,7 @@ function translateText(text,from){
 var tr={dir:'es-ko',input:'',result:null,error:'',suggestion:null,busy:false,dictError:'',dictListening:false,inputError:''};
 function traductorHtml(){
   var esKo=tr.dir==='es-ko';
-  var html='<h1>Traductor</h1><p class="sub">Escribe o dicta lo que quieras decir, en los dos sentidos. Con internet traduce por MyMemory (gratuito); las frases de la app responden al instante y sin conexión.</p>'
+  var html='<h1>Traductor</h1><p class="sub">Escribe o dicta lo que quieras decir, en los dos sentidos. Con internet traduce por MyMemory (gratuito) y, si agota su cuota, por Google; las frases de la app responden al instante y sin conexión.</p>'
     +'<div class="dir-fila"><span class="dir-pill'+(esKo?' on':'')+'">Español</span>'
     +'<button type="button" class="btn-circular" data-act="tr-swap" aria-label="Intercambiar idiomas">'+icon('arrow-left-right',22)+'</button>'
     +'<span class="dir-pill'+(!esKo?' on':'')+'"><span class="ko">한국어</span> Coreano</span></div>'
@@ -689,7 +781,7 @@ function conversacionHtml(){
     :conv.status==='listening'?(conv.lang==='es'?'Escuchando español…':'Escuchando coreano…')
     :CONV_LABEL[conv.status];
   var html='<h1>Conversación</h1>'+convSegHtml()
-    +'<p class="sub">Toca una sola vez: hablas tú en español las veces seguidas que quieras y la app lo dice en coreano. Cuando hable él en coreano, la app lo detecta, cambia sola a escuchar coreano y te lo dice en español; y al revés. Necesita internet y permiso de micrófono. Traduce por MyMemory (gratuito).</p>'
+    +'<p class="sub">Toca una sola vez: hablas tú en español las veces seguidas que quieras y la app lo dice en coreano. Cuando hable él en coreano, la app lo detecta, cambia sola a escuchar coreano y te lo dice en español; y al revés. Necesita internet y permiso de micrófono. Traduce por MyMemory (gratuito) y, si agota su cuota, por Google.</p>'
     +'<div class="estado-conv" role="status" aria-label="Estado de la conversación: '+esc(statusTxt)+'">'
     +'<span class="punto'+(conv.status==='listening'?' escuchando':(conv.status==='speaking'||conv.status==='translating')?' hablando':'')+'"></span>'
     +'<span id="conv-estado">'+esc(statusTxt)+'</span></div>'
@@ -1271,8 +1363,9 @@ function salaShare(){
       .catch(function(){});
   }else salaCopy(link,'enlace');
 }
-function salaSend(rawText){
+function salaSend(rawText,typed){
   var text=String(rawText||'').trim().slice(0,600);
+  if(sala.busy)return;
   if(!text){
     sala.error='Escribe algo o toca «Hablar» para decirlo.';
     salaRender();return;
@@ -1284,13 +1377,31 @@ function salaSend(rawText){
   }
   sala.busy=true;sala.error='';sala.dictError='';
   salaRender();
+  /* Vigilante: pase lo que pase (traductor colgado, cifrado que no
+     responde), el botón nunca queda bloqueado en «Traduciendo…». */
+  var settled=false;
+  var watchdog=setTimeout(function(){
+    if(settled)return;
+    settled=true;
+    sala.busy=false;
+    sala.input=text;
+    sala.error='La traducción está tardando demasiado y no se ha enviado. Tu texto sigue aquí: toca «Enviar» otra vez.';
+    salaRender();
+  },20000);
+  function settle(){
+    if(settled)return false;
+    settled=true;
+    clearTimeout(watchdog);
+    sala.busy=false;
+    return true;
+  }
   translateText(text,sala.lang).then(function(out){
     var mid=sala.clientId+'-'+Date.now()+'-'+(++sala.msgSeq);
     return salaPublishEncrypted('msg',
       {lang:sala.lang,original:text,translation:out.translation,
        romanization:out.romanization||''},
       {mid:mid}).then(function(sent){
-        sala.busy=false;
+        if(!settle())return;
         if(!sent){
           sala.input=text;
           sala.error='Se cortó la conexión justo al enviar. Tu texto sigue aquí: reinténtalo cuando vuelva «Dentro de la sala».';
@@ -1301,9 +1412,15 @@ function salaSend(rawText){
         sala.input='';
         salaRender();
         setTimeout(function(){window.scrollTo(0,document.body.scrollHeight);},60);
+        /* Si escribías, el campo queda listo para el siguiente
+           mensaje sin tener que tocarlo otra vez. */
+        if(typed){
+          var el=document.getElementById('sala-input');
+          if(el)el.focus();
+        }
       });
   }).catch(function(err){
-    sala.busy=false;
+    if(!settle())return;
     sala.input=text;
     sala.error=(err&&err.message?err.message:'No se pudo traducir ahora mismo.')
       +' Tu texto sigue aquí para reintentarlo.';
@@ -1610,7 +1727,7 @@ function salaHtml(){
   var html='<h1>Conversación</h1>'+convSegHtml()
     +'<p class="sub">Cada uno en su móvil: tú hablas o escribes en tu idioma, a la otra persona le llega traducido al suyo y su móvil se lo lee en voz alta. Y al revés.</p>'
     +'<div class="aviso-sala" role="note">'
-    +'<p>Necesita internet en los dos móviles. El código es secreto: quien lo tenga puede entrar en la sala y leerla. Los mensajes van cifrados con ese código, así que el servicio público que los pasa no puede leerlos ni los guarda; si el otro móvil no está dentro, no le llegan después. Para traducir, tu texto pasa por MyMemory (gratuito): no mandes datos sensibles (contraseñas, banco…).</p>'
+    +'<p>Necesita internet en los dos móviles. El código es secreto: quien lo tenga puede entrar en la sala y leerla. Los mensajes van cifrados con ese código, así que el servicio público que los pasa no puede leerlos ni los guarda; si el otro móvil no está dentro, no le llegan después. Para traducir, tu texto pasa por un traductor gratuito (MyMemory y, si agota su cuota, Google): no mandes datos sensibles (contraseñas, banco…).</p>'
     +'<p class="ko" lang="ko">두 휴대폰 모두 인터넷이 필요해요. 코드는 비밀이에요.</p>'
     +'</div>'
     +'<p style="margin:16px 0 0;font-weight:800">Mi idioma · <span class="ko" lang="ko">내 언어</span></p>'
@@ -1703,7 +1820,11 @@ function bindSala(){
   var join=document.getElementById('sala-join');
   if(join)join.addEventListener('input',function(){sala.joinCode=join.value;});
   var input=document.getElementById('sala-input');
-  if(input)input.addEventListener('input',function(){sala.input=input.value;});
+  if(input)input.addEventListener('input',function(){
+    sala.input=input.value;
+    /* Al volver a escribir, el aviso de error anterior sobra. */
+    if(sala.error){sala.error='';salaRender();}
+  });
 }
 window.addEventListener('beforeunload',function(){
   salaPublish({t:'adios',id:sala.clientId,ts:Date.now()});
@@ -2220,7 +2341,7 @@ function stopCamera(){
 }
 function camaraHtml(){
   var html=masBack('Cámara')
-    +'<p class="sub">Enfoca un cartel, un menú o un letrero y te lo traduzco al español. Necesita internet: en esta copia la foto se lee con OCR gratuito (Tesseract) y se traduce con MyMemory. Puede tardar unos segundos y fallar con letra pequeña o reflejos; acércate y que el texto llene la pantalla. La foto no se guarda.</p>'
+    +'<p class="sub">Enfoca un cartel, un menú o un letrero y te lo traduzco al español. Necesita internet: en esta copia la foto se lee con OCR gratuito (Tesseract) y se traduce con MyMemory (o Google si MyMemory agotó su cuota). Puede tardar unos segundos y fallar con letra pequeña o reflejos; acércate y que el texto llene la pantalla. La foto no se guarda.</p>'
     +'<div class="seg" role="group" aria-label="Modo de cámara">'
     +'<button type="button" class="'+(cam.mode==='vivo'?'on':'')+'" data-act="cam-mode" data-mode="vivo" aria-pressed="'+(cam.mode==='vivo')+'">En vivo</button>'
     +'<button type="button" class="'+(cam.mode==='foto'?'on':'')+'" data-act="cam-mode" data-mode="foto" aria-pressed="'+(cam.mode==='foto')+'">Foto</button></div>';
@@ -2516,7 +2637,7 @@ document.addEventListener('click',function(e){
     salaOpenSocket();
   }
   else if(act==='sala-clear'){sala.messages=[];salaRender();}
-  else if(act==='sala-send')salaSend(sala.input);
+  else if(act==='sala-send')salaSend(sala.input,true);
   else if(act==='sala-mic')salaDictate();
   else if(act==='mas-go')goMas(t.getAttribute('data-view'));
   else if(act==='study-source'){study.source=t.getAttribute('data-source');buildDeck();render();}

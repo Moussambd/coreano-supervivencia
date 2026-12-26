@@ -31,14 +31,16 @@ con tarjetas y la gramática jugando.
   gratuito (MQTT) que no puede leerlos ni los guarda. El código
   es secreto: quien lo tenga puede entrar y leer la sala, así que
   no lo publiques ni mandes datos sensibles (para traducir, el
-  texto pasa por MyMemory).
+  texto pasa por MyMemory y, si agota su cuota, por Google).
 - **Traductor y conversación**: traducen por MyMemory, un servicio
-  gratuito sin clave. Tiene una cuota diaria gratuita por conexión:
-  si se agota, la app lo dice claro, ofrece la frase del catálogo
-  más parecida y al día siguiente vuelve a funcionar. Las
-  traducciones ya hechas quedan guardadas en el móvil.
+  gratuito sin clave con cuota diaria por conexión; si se agota,
+  la app traduce por Google automáticamente y la conversación
+  sigue. Solo si fallan los dos lo dice claro y ofrece la frase
+  del catálogo más parecida. Las traducciones ya hechas quedan
+  guardadas en el móvil.
 - **Cámara**: lee la foto con OCR gratuito (Tesseract) y la traduce
-  con MyMemory. Puede tardar unos segundos y fallar con letra
+  con MyMemory (o Google si MyMemory agotó su cuota). Puede tardar
+  unos segundos y fallar con letra
   pequeña o reflejos; si no lee, puedes escribir el texto a mano en
   la misma pestaña. En la app de Muse la cámara lee con IA y
   acierta más.
