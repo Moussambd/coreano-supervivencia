@@ -995,18 +995,6 @@ var sala={code:'',joinCode:'',invited:false,restored:false,
   status:'fuera',peer:false,peerKnown:false,peerLeft:false,peerLang:'',
   peerVersion:0,lastPeerAt:0,lastPresenceAt:0,lastSyncAt:0,lastFlushAt:0,
   lastWakeCheckAt:0,lastNotifyAt:0,audioCtx:null,notifyAudio:null,
-  /* Aviso con pantalla apagada (Web Push): Android congela la
-     página y corta el MQTT, así que ningún sonido dentro de la
-     página puede sonar entonces. Cada móvil registra su
-     suscripción push en ntfy.sh para un tema secreto propio de
-     esta sala y el otro móvil publica ahí SOLO un timbre
-     genérico («mensaje nuevo», sin texto) al enviar. ntfy.sh
-     despierta el service worker y Android pone su sonido de
-     notificación; la canción solo puede sonar con la app
-     despierta, porque Android no deja poner audio propio en
-     una notificación web. */
-  peerPushTopic:'',pushStatus:'',pushError:'',pushRegisteredTopic:'',pushRegisteredTopics:'',lastPushRegisterAt:0,
-  lastPushAlertAt:0,pushRegistering:null,pushAlerted:{},lastPushSoundAt:0,
   messages:[],input:'',error:'',notice:'',busy:false,listening:false,dictError:'',
   sockets:[],wantConnected:false,topic:'',cleanSession:false,
   baseClientId:'',clientId:'',packetId:0,msgSeq:0,seen:{},copied:'',
@@ -1074,12 +1062,7 @@ function salaSave(){
     messages:sala.messages.slice(-200),
     seen:Object.keys(sala.seen).slice(-200),
     input:sala.input,peerLang:sala.peerLang,lastPeerAt:sala.lastPeerAt,
-    peerLeft:sala.peerLeft,savedAt:Date.now(),
-    /* El timbre del otro móvil también se guarda: si esta app se
-       cierra y se reabre mientras el otro duerme, sin esto no
-       habría a dónde publicar el aviso y no sonaría nada hasta
-       que el otro despertara (fallo real del 28-12-2026). */
-    peerPushTopic:sala.peerPushTopic,peerVersion:sala.peerVersion
+    peerLeft:sala.peerLeft,savedAt:Date.now()
   });
 }
 function salaClearSaved(){
@@ -1108,9 +1091,6 @@ function salaRestoreSaved(saved){
   sala.peerLang=saved.peerLang==='ko'||saved.peerLang==='es'?saved.peerLang:'';
   sala.lastPeerAt=typeof saved.lastPeerAt==='number'?saved.lastPeerAt:0;
   sala.peerLeft=saved.peerLeft===true;
-  sala.peerPushTopic=salaValidPushTopic(saved.peerPushTopic)
-    ?saved.peerPushTopic:'';
-  sala.peerVersion=typeof saved.peerVersion==='number'?saved.peerVersion:0;
   sala.peerKnown=!!sala.lastPeerAt||sala.peerLeft;
   sala.peer=false;
   sala.wantConnected=true;
@@ -1308,10 +1288,7 @@ function salaDecrypt(obj){
 function salaPresence(){
   if(!salaAnyConnected())return;
   sala.lastPresenceAt=Date.now();
-  salaPublishEncrypted('hola',{
-    lang:sala.lang,v:4,
-    pushTopic:salaAdvertisedPushTopic()
-  },null,0);
+  salaPublishEncrypted('hola',{lang:sala.lang,v:2},null,0);
 }
 /* Sincronización al (re)conectar: digo qué mensajes ya tengo; el
    otro móvil marca los suyos como recibidos y reenvía los que me
@@ -1322,8 +1299,7 @@ function salaSendSync(force){
   if(!force&&now-sala.lastSyncAt<2000)return;
   sala.lastSyncAt=now;
   salaPublishEncrypted('sync',
-    {v:4,have:Object.keys(sala.seen).slice(-100),
-     pushTopic:salaAdvertisedPushTopic()},null,1);
+    {v:2,have:Object.keys(sala.seen).slice(-100)},null,1);
 }
 function salaMarkReceived(mid){
   if(!mid)return false;
@@ -1355,8 +1331,7 @@ function salaFlushOutbox(force){
     chain=chain.then(function(){
       return salaPublishEncrypted('msg',
         {lang:m.fromLang,original:m.original,translation:m.translation,
-         romanization:m.romanization||'',mid:m.mid,v:4,
-         pushTopic:salaAdvertisedPushTopic()},
+         romanization:m.romanization||'',mid:m.mid},
         {mid:m.mid},1).then(function(sent){
           if(sent&&m.status==='guardado')m.status='enviado';
         });
@@ -1364,7 +1339,6 @@ function salaFlushOutbox(force){
   });
   return chain.then(function(){
     salaSave();salaRender();
-    if(pending.length)salaSendPushAlert(pending[pending.length-1].mid);
     return true;
   });
 }
@@ -1455,25 +1429,8 @@ function salaSetPeer(present,lang,version){
   if(changed){salaSave();salaRender();}
   return present&&!wasPeer;
 }
-function salaSetPeerPushTopic(topic){
-  var next=salaValidPushTopic(topic)?topic:'';
-  if(sala.peerPushTopic!==next){
-    sala.peerPushTopic=next;
-    salaSave();
-    salaRender();
-    /* Si había un mensaje esperando y acabamos de aprender su
-       timbre, que suene ahora aunque su pantalla esté apagada. */
-    if(next){
-      var pending=sala.messages.filter(function(m){
-        return m.mine&&m.mid&&m.status!=='recibido';
-      });
-      if(pending.length)salaSendPushAlert(pending[pending.length-1].mid);
-    }
-  }
-}
 function salaPeerLeft(){
   sala.peer=false;sala.peerKnown=true;sala.peerLeft=true;
-  sala.peerPushTopic='';
   salaSave();salaRender();
 }
 /* Aviso al llegar un mensaje (arreglado el 28-12-2026 tras el
@@ -1593,299 +1550,6 @@ function salaShowSystemNotification(body){
     }
   }catch(e){}
 }
-/* Tema secreto de timbre de ESTE móvil en ESTA sala: se deriva
-   del código secreto y de la identidad estable del móvil, así
-   que sin el código no se puede adivinar ni hacer sonar el
-   móvil de otro. Se comparte solo dentro de la sala cifrada. */
-function salaPushTopic(){
-  if(!sala.code||!sala.baseClientId)return '';
-  return 'coreano-'+salaHash(sala.code+'|'+sala.baseClientId,29)
-    +salaHash(sala.code+'|'+sala.baseClientId,31);
-}
-function salaValidPushTopic(topic){
-  return typeof topic==='string'
-    &&/^coreano-[a-f0-9]{32}$/.test(topic)
-    &&topic!==salaPushTopic();
-}
-/* Timbre de respaldo por idioma: se deriva solo del código de la
-   sala y del idioma (español/coreano), así que quien envía puede
-   calcularlo sin haber oído nunca al otro móvil. Cada móvil
-   registra el suyo además del de su aparato. Sin esto, si el otro
-   móvil registró su timbre y se durmió antes de que su presencia
-   llegara (o esta app se reabrió y perdió lo aprendido), el aviso
-   no tenía a dónde ir y no sonaba nada: fallo real del
-   28-12-2026 («envié un mensaje y la otra persona no recibió
-   ningún sonido»). Quien tenga el código de la sala ya puede
-   entrar en ella; este tema no añade exposición nueva. */
-function salaLangPushTopic(lang){
-  if(!sala.code||(lang!=='es'&&lang!=='ko'))return '';
-  return 'coreano-'+salaHash(sala.code+'|idioma:'+lang,37)
-    +salaHash(sala.code+'|idioma:'+lang,41);
-}
-function salaOwnPushTopics(){
-  var topics=[];
-  var device=salaPushTopic();
-  if(device)topics.push(device);
-  var lang=salaLangPushTopic(sala.lang);
-  if(lang&&topics.indexOf(lang)<0)topics.push(lang);
-  return topics;
-}
-/* Solo se anuncia el timbre cuando está registrado de verdad en
-   ntfy.sh. Antes se anunciaba en cuanto el aviso estaba encendido,
-   aunque faltara el permiso o el registro hubiera fallado: el
-   otro móvil publicaba el aviso a un tema sin nadie suscrito y
-   no sonaba nada, sin que nadie viera el problema. */
-function salaAdvertisedPushTopic(){
-  return sala.notifyOn&&sala.pushStatus==='activo'
-    &&sala.pushRegisteredTopic===salaPushTopic()
-    ?salaPushTopic():'';
-}
-/* A dónde publicar el timbre del otro móvil: primero su tema de
-   aparato (si lo aprendimos y quedó guardado); si no, el de su
-   idioma, que se calcula con el código de la sala. Si los dos
-   elegimos el mismo idioma, el tema de idioma es también el mío
-   y no se usa, para no hacerme sonar a mí mismo. */
-function salaPeerPushTargets(){
-  if(sala.peerLeft)return [];
-  var targets=[];
-  if(salaValidPushTopic(sala.peerPushTopic))targets.push(sala.peerPushTopic);
-  var peerLang=sala.peerLang||(sala.lang==='es'?'ko':'es');
-  if(peerLang!==sala.lang){
-    var langTopic=salaLangPushTopic(peerLang);
-    if(langTopic&&targets.indexOf(langTopic)<0)targets.push(langTopic);
-  }
-  return targets;
-}
-function salaUrlB64ToBytes(text){
-  var padding='='.repeat((4-text.length%4)%4);
-  var base64=(text+padding).replace(/-/g,'+').replace(/_/g,'/');
-  var raw=atob(base64);
-  var out=new Uint8Array(raw.length);
-  for(var i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);
-  return out;
-}
-function salaSameBytes(a,b){
-  if(!a||!b||a.length!==b.length)return false;
-  for(var i=0;i<a.length;i++)if(a[i]!==b[i])return false;
-  return true;
-}
-function salaFetchTimeout(url,options,timeoutMs){
-  if(typeof AbortController==='undefined')return fetch(url,options);
-  var controller=new AbortController();
-  var timer=setTimeout(function(){controller.abort();},timeoutMs||10000);
-  var opts={};
-  for(var k in options)opts[k]=options[k];
-  opts.signal=controller.signal;
-  return fetch(url,opts).then(function(res){
-    clearTimeout(timer);return res;
-  }).catch(function(err){
-    clearTimeout(timer);throw err;
-  });
-}
-/* Registra (o renueva) el timbre con pantalla apagada: pide la
-   clave pública de ntfy.sh, se suscribe a Web Push con ella y
-   deja en ntfy.sh la suscripción atada al tema secreto de esta
-   sala. Sin texto de mensajes: ntfy.sh solo sabe que hay que
-   hacer sonar este móvil. Se renueva al entrar en la sala, al
-   encender el aviso, al dar permiso y al despertar si han
-   pasado más de 6 horas (ntfy.sh caduca suscripciones sin uso). */
-function salaEnsurePushRegistration(force){
-  if(!sala.notifyOn||!sala.wantConnected||!sala.code){
-    if(sala.pushStatus!==''){sala.pushStatus='';salaRender();}
-    return Promise.resolve(false);
-  }
-  if(salaNotificationPermission()!=='granted'){
-    if(sala.pushStatus!=='sin-permiso'){
-      sala.pushStatus='sin-permiso';salaRender();
-    }
-    return Promise.resolve(false);
-  }
-  if(!('serviceWorker' in navigator)||!('PushManager' in window)){
-    sala.pushStatus='error';
-    sala.pushError='Este navegador no permite avisos con la pantalla apagada. Prueba con la app instalada desde Chrome.';
-    salaRender();
-    return Promise.resolve(false);
-  }
-  var topic=salaPushTopic();
-  var topics=salaOwnPushTopics();
-  var now=Date.now();
-  if(!force&&sala.pushStatus==='activo'&&sala.pushRegisteredTopic===topic
-      &&sala.pushRegisteredTopics===topics.join(',')
-      &&now-sala.lastPushRegisterAt<6*60*60*1000){
-    return Promise.resolve(true);
-  }
-  if(sala.pushRegistering)return sala.pushRegistering;
-  sala.pushStatus='activando';sala.pushError='';salaRender();
-  sala.pushRegistering=salaFetchTimeout('https://ntfy.sh/v1/config',{
-    cache:'no-store'
-  },10000).then(function(res){
-    if(!res.ok)throw new Error('config');
-    return res.json();
-  }).then(function(config){
-    if(!config||!config.enable_web_push||!config.web_push_public_key){
-      throw new Error('sin-web-push');
-    }
-    var serverKey=salaUrlB64ToBytes(String(config.web_push_public_key));
-    return navigator.serviceWorker.ready.then(function(reg){
-      return reg.pushManager.getSubscription().then(function(existing){
-        if(existing&&existing.options&&existing.options.applicationServerKey){
-          var current=new Uint8Array(existing.options.applicationServerKey);
-          if(!salaSameBytes(current,serverKey)){
-            return existing.unsubscribe().then(function(){return null;});
-          }
-        }
-        return existing;
-      }).then(function(existing){
-        return existing||reg.pushManager.subscribe({
-          userVisibleOnly:true,
-          applicationServerKey:serverKey
-        });
-      });
-    });
-  }).then(function(subscription){
-    var json=subscription.toJSON();
-    if(!json.endpoint||!json.keys||!json.keys.auth||!json.keys.p256dh){
-      throw new Error('suscripcion');
-    }
-    return salaFetchTimeout('https://ntfy.sh/v1/webpush',{
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({
-        endpoint:json.endpoint,
-        auth:json.keys.auth,
-        p256dh:json.keys.p256dh,
-        topics:topics
-      })
-    },10000);
-  }).then(function(res){
-    if(!res.ok)throw new Error('registro');
-    sala.pushStatus='activo';
-    sala.pushRegisteredTopic=topic;
-    sala.pushRegisteredTopics=topics.join(',');
-    sala.lastPushRegisterAt=Date.now();
-    sala.pushRegistering=null;
-    salaPresence();
-    salaRender();
-    return true;
-  }).catch(function(){
-    sala.pushStatus='error';
-    sala.pushError='No he podido activar el aviso con la pantalla apagada. Revisa tu internet y toca «Probar con pantalla apagada» para reintentarlo. Con la app abierta, la canción sí suena.';
-    sala.pushRegistering=null;
-    salaRender();
-    return false;
-  });
-  return sala.pushRegistering;
-}
-/* Al salir de la sala o apagar el aviso, se borra el timbre en
-   ntfy.sh para que nadie pueda hacer sonar este móvil por una
-   sala que ya no está abierta. */
-function salaDeletePushRegistration(){
-  sala.pushStatus='';sala.pushRegisteredTopic='';sala.pushRegisteredTopics='';sala.lastPushRegisterAt=0;
-  if(!('serviceWorker' in navigator)||!('PushManager' in window)){
-    return Promise.resolve(false);
-  }
-  return navigator.serviceWorker.ready.then(function(reg){
-    return reg.pushManager.getSubscription();
-  }).then(function(subscription){
-    if(!subscription)return false;
-    var json=subscription.toJSON();
-    if(!json.endpoint||!json.keys||!json.keys.auth)return false;
-    return salaFetchTimeout('https://ntfy.sh/v1/webpush',{
-      method:'DELETE',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({endpoint:json.endpoint,auth:json.keys.auth})
-    },8000).then(function(res){return res.ok;});
-  }).catch(function(){return false;});
-}
-/* Timbre genérico al otro móvil: sin texto, sin traducción y
-   sin guardar en ntfy.sh (X-Cache: no). Si su pantalla está
-   apagada o la app cerrada, Android lo despierta y suena su
-   notificación; si está mirando la sala, el service worker lo
-   muestra en silencio y suena «Voz sin rostro» en la página. */
-function salaPublishPushAlert(topic,lang,delay){
-  if(!topic)return Promise.resolve(false);
-  var ko=lang==='ko';
-  var payload={
-    topic:topic,
-    title:ko?'새 메시지가 도착했어요':'Mensaje nuevo en la sala',
-    message:ko?'눌러서 방을 여세요.':'Te ha llegado un mensaje traducido. Toca para abrir la sala.',
-    priority:5,
-    tags:['speech_balloon']
-  };
-  if(delay)payload.delay=delay;
-  return salaFetchTimeout('https://ntfy.sh/',{
-    method:'POST',
-    headers:{
-      'Content-Type':'application/json',
-      'X-Cache':'no',
-      'X-Firebase':'no'
-    },
-    body:JSON.stringify(payload),
-    keepalive:true
-  },10000).then(function(res){return res.ok;})
-    .catch(function(){return false;});
-}
-function salaSendPushAlert(mid,attempt){
-  var targets=salaPeerPushTargets();
-  if(!targets.length)return;
-  if(mid&&sala.pushAlerted[mid])return;
-  var now=Date.now();
-  if(!attempt&&now-sala.lastPushAlertAt<2000){
-    /* Ráfaga: el primer timbre ya avisa; los demás mensajes
-       quedan marcados para no sonar en cadena al reenviar. */
-    if(mid)sala.pushAlerted[mid]=true;
-    return;
-  }
-  sala.lastPushAlertAt=now;
-  if(mid)sala.pushAlerted[mid]=true;
-  var peerLang=sala.peerLang||(sala.lang==='es'?'ko':'es');
-  /* Primero el tema de su aparato; si la publicación falla, el de
-     su idioma. Publicar a los dos a la vez haría sonar el móvil
-     dos veces, porque el otro está suscrito a ambos. */
-  var chain=Promise.resolve(false);
-  targets.forEach(function(topic){
-    chain=chain.then(function(sent){
-      return sent?true:salaPublishPushAlert(topic,peerLang,'');
-    });
-  });
-  chain.then(function(sent){
-    if(sent)return;
-    if(mid)delete sala.pushAlerted[mid];
-    /* Si ntfy.sh o la red fallan un instante, el timbre se
-       reintenta solo: antes quedaba perdido y el otro móvil no
-       oía nada aunque el mensaje estuviera guardado. */
-    var next=(attempt||0)+1;
-    if(next<=2&&sala.wantConnected){
-      setTimeout(function(){salaSendPushAlert(mid,next);},next*5000);
-    }
-  });
-}
-/* Prueba real sin necesitar al otro móvil: el timbre se
-   programa en ntfy.sh para dentro de 10 segundos, así que
-   llega aunque apagues la pantalla nada más tocar. */
-function salaTestPushScreenOff(){
-  salaUnlockAudio();
-  return salaRequestNotification().then(function(permission){
-    if(permission!=='granted'){
-      sala.error='Activa las notificaciones de esta app en el móvil para que pueda avisarte con la pantalla apagada.';
-      salaRender();
-      return false;
-    }
-    return salaEnsurePushRegistration(true);
-  }).then(function(ok){
-    if(!ok)return false;
-    return salaPublishPushAlert(salaPushTopic(),sala.lang,'10s');
-  }).then(function(sent){
-    if(sent){
-      sala.notice='Prueba programada: apaga la pantalla ahora. En unos 10 segundos debe sonar la notificación de Android y vibrar el móvil.';
-      sala.error='';
-    }else if(!sala.error){
-      sala.error='No se ha podido programar la prueba. Revisa tu internet e inténtalo otra vez.';
-    }
-    salaRender();
-    return sent;
-  });
-}
 function salaPlayChime(){
   var ctx=salaAudioCtx();
   if(!ctx)return false;
@@ -1996,7 +1660,7 @@ function salaOnMessage(obj){
       /* Duplicado (otro broker o reenvío): no se repite en
          pantalla, pero se vuelve a acusar recibo. */
       if(salaSetPeer(true,'',0))salaPresence();
-      salaPublishEncrypted('ack',{mid:mid,v:4,pushTopic:salaAdvertisedPushTopic()},null,1);
+      salaPublishEncrypted('ack',{mid:mid},null,1);
       return;
     }
   }
@@ -2012,7 +1676,6 @@ function salaOnDecrypted(obj,payload){
     var returned=salaSetPeer(true,
       payload.lang==='ko'||payload.lang==='es'?payload.lang:'',
       typeof payload.v==='number'?payload.v:1);
-    salaSetPeerPushTopic(payload.pushTopic);
     if(returned){
       /* Acaba de entrar o de despertar: que nos oiga ya (sin
          esperar al siguiente «hola» de los 10 s), que sepa qué
@@ -2024,8 +1687,7 @@ function salaOnDecrypted(obj,payload){
     return;
   }
   if(obj.t==='ack'){
-    if(salaSetPeer(true,'',typeof payload.v==='number'?payload.v:2))salaPresence();
-    salaSetPeerPushTopic(payload.pushTopic);
+    if(salaSetPeer(true,'',2))salaPresence();
     salaMarkReceived(String(payload.mid||''));
     return;
   }
@@ -2036,7 +1698,6 @@ function salaOnDecrypted(obj,payload){
     if(salaSetPeer(true,'',typeof payload.v==='number'?payload.v:2)){
       salaPresence();
     }
-    salaSetPeerPushTopic(payload.pushTopic);
     if(Array.isArray(payload.have)){
       payload.have.forEach(function(mid){salaMarkReceived(String(mid||''));});
     }
@@ -2049,11 +1710,10 @@ function salaOnDecrypted(obj,payload){
   if(!original||!translation)return;
   var mid=String(obj.mid||payload.mid||'');
   if(mid&&sala.seen[mid]){
-    salaPublishEncrypted('ack',{mid:mid,v:4,pushTopic:salaAdvertisedPushTopic()},null,1);
+    salaPublishEncrypted('ack',{mid:mid},null,1);
     return;
   }
-  if(salaSetPeer(true,fromLang,typeof payload.v==='number'?payload.v:(mid?2:1)))salaPresence();
-  salaSetPeerPushTopic(payload.pushTopic);
+  if(salaSetPeer(true,fromLang,mid?2:1))salaPresence();
   if(mid){
     sala.seen[mid]=true;
     var keys=Object.keys(sala.seen);
@@ -2064,16 +1724,14 @@ function salaOnDecrypted(obj,payload){
     ts:typeof obj.ts==='number'?obj.ts:Date.now()});
   salaSortMessages();
   salaSave();
-  if(mid)salaPublishEncrypted('ack',{mid:mid,v:4,pushTopic:salaAdvertisedPushTopic()},null,1);
+  if(mid)salaPublishEncrypted('ack',{mid:mid},null,1);
   salaRender();
   var translationLang=fromLang==='es'?'ko':'es';
   var speakText=translationLang===sala.lang?translation:original;
   /* «Voz sin rostro» + vibración larga + notificación del móvil:
      que se entere de que ha llegado un mensaje aunque no esté
-     mirando la pantalla. Si el timbre push ya hizo sonar la
-     canción hace nada (app abierta pero desconectada), no se
-     repite el sonido para el mismo mensaje. */
-  if(Date.now()-sala.lastPushSoundAt>4000)salaNotify(speakText,false);
+     mirando la pantalla. */
+  salaNotify(speakText,false);
   /* Solo si él activó la lectura automática (apagada por
      defecto): leer en MI idioma. La traducción viene en el otro
      idioma del que envió; si los dos elegimos el mismo, se lee el
@@ -2164,7 +1822,6 @@ function salaConnected(sock){
   salaPresence();
   salaSendSync(true);
   salaFlushOutbox(true);
-  salaEnsurePushRegistration(false);
   salaRequestWake();
   salaSave();
   salaRender();
@@ -2264,7 +1921,6 @@ function salaForceReconnect(){
    dormir), se cierra y se abre de nuevo. */
 function salaWakeCheck(){
   if(!sala.wantConnected||!sala.code)return;
-  salaEnsurePushRegistration(false);
   salaRequestWake();
   var now=Date.now();
   var anyAlive=false;
@@ -2325,7 +1981,6 @@ function salaConnect(code,keepState){
   }catch(e){}
   salaUpdateStatus();
   salaSave();
-  salaEnsurePushRegistration(false);
   salaRequestWake();
   salaOpenSockets();
   salaRender();
@@ -2339,7 +1994,6 @@ function salaResumeSaved(){
 }
 function salaResetForNewRoom(){
   sala.messages=[];sala.seen={};sala.input='';
-  sala.peerPushTopic='';sala.pushAlerted={};
   sala.invited=false;sala.restored=false;
   sala.leaveWarned=false;sala.clearWarned=false;
   salaNewClientId();
@@ -2372,7 +2026,6 @@ function salaLeave(){
     return;
   }
   salaPublish({t:'adios',id:sala.clientId,ts:Date.now()},1);
-  salaDeletePushRegistration();
   sala.wantConnected=false;
   salaClearTimers();
   sala.sockets.forEach(function(sock){
@@ -2384,7 +2037,6 @@ function salaLeave(){
   sala.status='fuera';sala.peer=false;sala.peerKnown=false;
   sala.peerLeft=false;sala.peerLang='';sala.peerVersion=0;sala.lastPeerAt=0;
   sala.code='';sala.joinCode='';sala.messages=[];sala.seen={};
-  sala.peerPushTopic='';sala.pushAlerted={};
   sala.input='';sala.key=null;sala.keyFor='';sala.restored=false;
   sala.leaveWarned=false;sala.clearWarned=false;
   sala.error='';sala.busy=false;sala.listening=false;
@@ -2468,13 +2120,9 @@ function salaSend(rawText,typed){
       var el=document.getElementById('sala-input');
       if(el)el.focus();
     }
-    /* Timbre con pantalla apagada: sale ya, sin esperar a que
-       el otro móvil despierte y acuse recibo por MQTT. */
-    salaSendPushAlert(mid);
     salaPublishEncrypted('msg',
       {lang:sala.lang,original:text,translation:out.translation,
-       romanization:out.romanization||'',mid:mid,v:4,
-       pushTopic:salaAdvertisedPushTopic()},
+       romanization:out.romanization||'',mid:mid},
       {mid:mid},1).then(function(sent){
         if(sent&&message.status==='guardado'){
           message.status='enviado';
@@ -2793,7 +2441,7 @@ function salaHtml(){
   var html='<h1>Conversación</h1>'+convSegHtml()
     +'<p class="sub">Cada uno en su móvil: tú hablas o escribes en tu idioma y a la otra persona le llega traducido al suyo. Y al revés. Los mensajes no se leen solos: para escuchar uno, toca «Escuchar» en ese mensaje.</p>'
     +'<div class="aviso-sala" role="note">'
-    +'<p>Necesita internet en los dos móviles. La sala queda guardada en este móvil hasta que toques «Salir de la sala»: si la pantalla se apaga o pierdes la cobertura, no sales del chat; al despertar se reconecta solo y los mensajes guardados llegan entonces. El código es secreto: quien lo tenga puede entrar en la sala y leerla. Los mensajes van cifrados con ese código, así que el servicio público que los pasa no puede leerlos. Para traducir, tu texto pasa por un traductor gratuito (MyMemory y, si agota su cuota, Google): no mandes datos sensibles (contraseñas, banco…). Para avisarte con la pantalla apagada se usa ntfy.sh solo como timbre: recibe un aviso genérico («mensaje nuevo») y un código secreto de aviso, nunca el texto del mensaje.</p>'
+    +'<p>Necesita internet en los dos móviles. La sala queda guardada en este móvil hasta que toques «Salir de la sala»: si la pantalla se apaga o pierdes la cobertura, no sales del chat; al despertar se reconecta solo y los mensajes guardados llegan entonces. El código es secreto: quien lo tenga puede entrar en la sala y leerla. Los mensajes van cifrados con ese código, así que el servicio público que los pasa no puede leerlos. Para traducir, tu texto pasa por un traductor gratuito (MyMemory y, si agota su cuota, Google): no mandes datos sensibles (contraseñas, banco…).</p>'
     +'<p class="ko" lang="ko">두 휴대폰 모두 인터넷이 필요해요. 화면이 꺼져도 방에서 나가지 않아요. 코드는 비밀이에요.</p>'
     +'</div>'
     +'<p style="margin:16px 0 0;font-weight:800">Mi idioma · <span class="ko" lang="ko">내 언어</span></p>'
@@ -2804,15 +2452,11 @@ function salaHtml(){
     +'<div class="fila"><button type="button" class="pill'+(sala.voiceOn?' principal':'')+'" data-act="sala-voice" aria-pressed="'+sala.voiceOn+'" aria-label="Leer en voz alta lo que reciba">'+icon('volume-2',18)+' Leer en voz alta lo que reciba: '+(sala.voiceOn?'sí':'no')+'</button>'
     +'<button type="button" class="pill'+(sala.notifyOn?' principal':'')+'" data-act="sala-notify" aria-pressed="'+sala.notifyOn+'" aria-label="Aviso con Voz sin rostro cuando llega un mensaje">'+icon('bell',18)+' Aviso con «Voz sin rostro» al recibir: '+(sala.notifyOn?'sí':'no')+'</button>'
     +(sala.notifyOn?'<button type="button" class="pill" data-act="sala-notify-test" aria-label="Probar el sonido de aviso y la notificación del móvil">'+icon('music',18)+' Probar sonido</button>':'')
-    +(sala.notifyOn&&sala.wantConnected?'<button type="button" class="pill" data-act="sala-notify-test-off" aria-label="Probar el aviso con la pantalla apagada dentro de diez segundos">'+icon('bell',18)+' Probar con pantalla apagada</button>':'')
     +(sala.notifyOn&&salaNotificationPermission()==='default'?'<button type="button" class="pill principal" data-act="sala-notify-permission" aria-label="Activar la notificación del móvil cuando llegue un mensaje">'+icon('bell',18)+' Activar notificación en el móvil</button>':'')
     +'<button type="button" class="pill'+(sala.wakeOn?' principal':'')+'" data-act="sala-wake" aria-pressed="'+sala.wakeOn+'" aria-label="Mantener la pantalla encendida mientras estoy en la sala">'+icon('smartphone',18)+' Pantalla encendida en la sala: '+(sala.wakeOn?'sí':'no')+'</button></div>'
-    +(sala.notifyOn?'<p class="sub">Con la app despierta suena un fragmento de tu «Voz sin rostro» y vibra el móvil (volumen multimedia). Con la pantalla apagada o la app cerrada, Android avisa con su sonido de notificación y vibración: no deja poner una canción propia en ese aviso. Toca «Probar con pantalla apagada» y apaga la pantalla para comprobarlo.</p>':'')
-    +(sala.notifyOn&&salaNotificationPermission()==='denied'?'<p class="aviso rojo" role="alert">Las notificaciones de esta app están bloqueadas en el móvil, así que no podrá avisarte con la pantalla apagada. Actívalas en Ajustes del móvil → Aplicaciones → Coreano → Notificaciones. La canción y la vibración sí funcionan con la app abierta.</p>':'')
-    +(sala.notifyOn&&sala.wantConnected&&sala.pushStatus==='sin-permiso'?'<p class="aviso rojo" role="alert">En este móvil falta aceptar las notificaciones: sin eso no te avisará con la pantalla apagada. Toca «Activar notificación en el móvil» arriba y acepta.</p>':'')
-    +(sala.notifyOn&&sala.wantConnected&&sala.pushStatus==='activando'?'<p class="sub" role="status">Activando el aviso con la pantalla apagada…</p>':'')
-    +(sala.notifyOn&&sala.wantConnected&&sala.pushStatus==='activo'?'<p class="sub" role="status">Aviso con pantalla apagada activado: aunque apagues la pantalla o cierres la app, te llegará la notificación de Android con sonido y vibración.</p>':'')
-    +(sala.notifyOn&&sala.wantConnected&&sala.pushStatus==='error'?'<p class="aviso rojo" role="alert">'+esc(sala.pushError)+'</p>':'')
+    +(sala.notifyOn?'<p class="sub">Al llegar un mensaje suena un fragmento de tu «Voz sin rostro» y vibra el móvil. Toca «Probar sonido» para oírlo y ver la notificación; si el móvil te pide permiso de notificaciones, acepta. Sube el volumen multimedia: la canción suena por ese volumen.</p>':'')
+    +(sala.notifyOn&&salaNotificationPermission()==='denied'?'<p class="aviso rojo" role="alert">Las notificaciones de esta app están bloqueadas en el móvil, así que no saldrá el aviso en la barra. Actívalas en Ajustes del móvil → Aplicaciones → Coreano → Notificaciones. La canción y la vibración sí funcionan con la app abierta.</p>':'')
+    +(sala.notifyOn&&salaNotificationPermission()==='granted'?'<p class="sub">Notificación del móvil activada: si no estás mirando la sala, el mensaje sale también en la barra de notificaciones.</p>':'')
     +(sala.wakeOn&&sala.wakeStatus==='no'&&sala.wantConnected?'<p class="aviso" role="status">Este móvil no deja mantener la pantalla encendida desde la app. No pasa nada: si se apaga, la sala no se cierra y al encenderla se reconecta solo.</p>':'')
     +(sala.wakeOn?'<p class="sub">Con la pantalla encendida gasta más batería; apágalo arriba si quieres. Aunque se apague, no sales de la sala.</p>':'')
     +(sala.notice?'<p class="aviso" role="status">'+esc(sala.notice)+'</p>':'')
@@ -2857,8 +2501,7 @@ function salaHtml(){
       :(sala.peerLeft?'La otra persona salió de la sala'
       :(sala.peerKnown?'La otra persona sigue en la sala, pero su móvil está dormido o sin conexión. Tus mensajes quedan guardados y le llegan al despertar.'
       :'Esperando a la otra persona…')))+'</p>'
-    +(sala.peerKnown&&sala.peerVersion>0&&sala.peerVersion<4?'<p class="aviso rojo" role="alert">El otro móvil tiene una versión antigua de la app: que la abra una vez con internet para actualizarla y que acepte las notificaciones. Hasta entonces el aviso con la pantalla apagada puede no sonarle.</p>':'')
-    +(sala.peerKnown&&!sala.peerLeft&&sala.peerVersion>=4&&!sala.peerPushTopic?'<p class="sub">El otro móvil aún no tiene activado el aviso con pantalla apagada (o lo tiene apagado, o no aceptó las notificaciones): que abra la sala y toque «Activar notificación en el móvil». Tus mensajes quedan guardados y le llegan al despertar su móvil.</p>':'')
+    +(sala.peerKnown&&sala.peerVersion===1?'<p class="aviso rojo" role="alert">El otro móvil tiene la versión antigua de la app: que la abra con internet para actualizarla, o sus mensajes pueden perderse si se le apaga la pantalla.</p>':'')
     +(sala.peer&&sala.peerLang&&sala.peerLang===sala.lang
       ?'<p class="aviso rojo" role="alert">Los dos habéis elegido el mismo idioma. Que uno cambie el suyo arriba para que la traducción llegue en el idioma correcto.</p>':'')
     +'<div class="fila">'
@@ -3716,9 +3359,6 @@ document.addEventListener('click',function(e){
     sala.lang=t.getAttribute('data-lang')==='ko'?'ko':'es';
     storeSet('coreano-sala-idioma',sala.lang);
     salaSave();
-    /* El timbre de respaldo va por idioma: al cambiarlo hay que
-       registrar el nuevo tema o el otro móvil tocará el viejo. */
-    salaEnsurePushRegistration(false);
     salaPresence();
     salaRender();
   }
@@ -3740,24 +3380,15 @@ document.addEventListener('click',function(e){
     if(sala.notifyOn){
       salaUnlockAudio();
       salaRequestNotification().then(function(){
-        return salaEnsurePushRegistration(true);
-      }).then(function(){
-        salaPresence();
         salaNotify('Así te avisará cuando llegue un mensaje.',true);
         salaRender();
       });
-    }else{
-      salaDeletePushRegistration();
-      salaPresence();
     }
     salaRender();
   }
   else if(act==='sala-notify-permission'){
     salaUnlockAudio();
     salaRequestNotification().then(function(){
-      return salaEnsurePushRegistration(true);
-    }).then(function(){
-      salaPresence();
       salaNotify('Notificación activada: así te avisará cuando llegue un mensaje.',true);
       salaRender();
     });
@@ -3767,14 +3398,10 @@ document.addEventListener('click',function(e){
        permiso si falta y lanza canción + vibración + notificación. */
     salaUnlockAudio();
     salaRequestNotification().then(function(){
-      return salaEnsurePushRegistration(true);
-    }).then(function(){
-      salaPresence();
       salaNotify('Prueba de aviso: así sonará «Voz sin rostro» al llegar un mensaje.',true);
       salaRender();
     });
   }
-  else if(act==='sala-notify-test-off'){salaTestPushScreenOff();}
   else if(act==='sala-wake'){
     sala.wakeOn=!sala.wakeOn;
     storeSet('coreano-sala-pantalla',sala.wakeOn);
@@ -3948,22 +3575,6 @@ btnInstalar.addEventListener('click',function(){
 pintarInstalacion();
 render();
 if('serviceWorker' in navigator){
-  navigator.serviceWorker.addEventListener('message',function(event){
-    if(event.data&&event.data.type==='sala-push-subscription-changed'){
-      salaEnsurePushRegistration(true);
-    }
-    if(event.data&&event.data.type==='sala-push-received'){
-      /* Timbre con la app abierta: reconectar con la sala para
-         que el mensaje llegue ya, y sonar la canción si el
-         mensaje aún no ha sonado por la sala (si ya sonó hace
-         nada, no repetir). */
-      salaWakeCheck();
-      if(sala.notifyOn&&Date.now()-sala.lastNotifyAt>4000){
-        sala.lastPushSoundAt=Date.now();
-        salaNotify('Te ha llegado un mensaje traducido.',false);
-      }
-    }
-  });
   navigator.serviceWorker.register('sw.js').then(function(){
     return navigator.serviceWorker.ready;
   }).then(function(){
