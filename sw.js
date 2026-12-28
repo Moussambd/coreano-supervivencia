@@ -6,7 +6,7 @@
    cámara llaman a servicios gratuitos por internet (MyMemory, un
    broker MQTT público y el OCR de Tesseract): esas llamadas nunca
    se guardan en la copia. */
-const CACHE = "coreano-2026-12-28-1725-v10";
+const CACHE = "coreano-2026-12-28-1725-v11";
 const FILES = [
   "./",
   "./index.html",
@@ -76,6 +76,78 @@ self.addEventListener("fetch", (event) => {
         .catch(() => hit);
       return hit || refresh;
     }),
+  );
+});
+
+// Timbre con pantalla apagada (Web Push vía ntfy.sh): el otro
+// móvil publica solo un aviso genérico («mensaje nuevo», sin
+// texto) y Android despierta este service worker aunque la app
+// esté cerrada. Si ya estás mirando la app, la notificación va
+// en silencio porque en la página suena «Voz sin rostro»; si no,
+// Android pone su sonido de notificación y vibra.
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (e) {
+    data = {};
+  }
+  const message =
+    data && typeof data === "object" && data.message && typeof data.message === "object"
+      ? data.message
+      : {};
+  const expiring = data && data.event === "subscription_expiring";
+  const title = expiring
+    ? "Abre Coreano para renovar los avisos"
+    : String(message.title || "Mensaje nuevo en la sala");
+  const body = expiring
+    ? "Si no la abres, el aviso con la pantalla apagada dejará de funcionar."
+    : String(
+        message.message ||
+          "Te ha llegado un mensaje traducido. Toca para abrir la sala.",
+      );
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((clients) => {
+        const looking = clients.some(
+          (client) => client.visibilityState === "visible",
+        );
+        return self.registration.showNotification(title, {
+          body,
+          icon: "icon-192.png",
+          badge: "icon-192.png",
+          tag: "coreano-sala-mensaje",
+          renotify: !looking,
+          silent: looking,
+          vibrate: [220, 110, 220, 110, 340],
+          data: { url: "./?tab=conversacion" },
+        });
+      }),
+  );
+});
+
+// Si el navegador cambia la suscripción push, se renueva con la
+// misma clave y se avisa a la página para volver a registrar el
+// timbre en ntfy.sh.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  const options =
+    event.oldSubscription && event.oldSubscription.options
+      ? event.oldSubscription.options
+      : null;
+  if (!options) return;
+  event.waitUntil(
+    self.registration.pushManager
+      .subscribe(options)
+      .then(() =>
+        self.clients.matchAll({ type: "window", includeUncontrolled: true }),
+      )
+      .then((clients) => {
+        for (const client of clients) {
+          client.postMessage({ type: "sala-push-subscription-changed" });
+        }
+      })
+      .catch(() => {}),
   );
 });
 
