@@ -25,7 +25,9 @@ con tarjetas y la gramática jugando.
   escanearlo con la cámara); el otro lo abre en su móvil, elige
   su idioma y entra.
   Cada uno habla o escribe en su idioma y al otro le llega
-  traducido y leído en voz alta. Necesita internet en los dos
+  traducido. No se lee solo: para escucharlo se toca «Escuchar»
+  en el mensaje (la lectura automática viene apagada y solo se
+  activa con su interruptor en la sala). Necesita internet en los dos
   móviles. La sala queda guardada en cada móvil hasta tocar
   «Salir de la sala»: si la pantalla se apaga o se pierde la
   cobertura, nadie sale del chat; al despertar se reconecta solo

@@ -971,13 +971,20 @@ function convEnd(){
    - «adiós» solo al tocar «Salir»: dormirse no es salirse, y la
      presencia distingue «dentro» de «móvil dormido o sin conexión».
    Traduce MyMemory/Google (con caché y catálogo, como el resto de
-   la app) y al recibir se lee en voz alta en tu idioma. */
+   la app). Al recibir NO se lee solo: «Escuchar» en cada mensaje,
+   o el interruptor de lectura automática si él lo activa. */
 var SALA_BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
 var SALA_ALPHABET='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 var SALA_STORE_KEY='coreano-sala-activa-v1';
 var sala={code:'',joinCode:'',invited:false,restored:false,
   lang:storeGet('coreano-sala-idioma','es')==='ko'?'ko':'es',
-  voiceOn:storeGet('coreano-sala-voz',true)!==false,
+  /* Audio apagado por defecto (28-12-2026, pedido por Moussa):
+     un mensaje que llega NO se lee solo. Se escucha tocando
+     «Escuchar» en el mensaje, o activando él el interruptor
+     «Leer en voz alta lo que reciba». Clave nueva (-v2) para que
+     el «sí» que venía de fábrica en la versión anterior no
+     siga valiendo en su móvil tras actualizar. */
+  voiceOn:storeGet('coreano-sala-voz-v2',false)===true,
   wakeOn:storeGet('coreano-sala-pantalla',true)!==false,
   wakeLock:null,wakeStatus:'',
   status:'fuera',peer:false,peerKnown:false,peerLeft:false,peerLang:'',
@@ -1119,8 +1126,7 @@ function salaLink(){
   return base+'?sala='+sala.code;
 }
 /* Si el enlace trae ?sala=CODIGO, se abre directamente aquí, listo
-   para elegir idioma y tocar «Entrar» (ese toque también permite
-   que el móvil lea en voz alta lo que llegue). Si ese código es el
+   para elegir idioma y tocar «Entrar». Si ese código es el
    de la sala ya guardada en este móvil, o si no hay enlace pero sí
    sala guardada, se vuelve a ella y se reconecta solo al arrancar
    (salaResumeSaved, al final): dormirse o cerrar la app no te saca
@@ -1517,9 +1523,11 @@ function salaOnDecrypted(obj,payload){
     sala.lastVibrateAt=now;
     try{if(navigator.vibrate)navigator.vibrate(80);}catch(e){}
   }
-  /* Leer en voz alta en MI idioma: la traducción viene en el otro
+  /* Solo si él activó la lectura automática (apagada por
+     defecto): leer en MI idioma. La traducción viene en el otro
      idioma del que envió; si los dos elegimos el mismo, se lee el
-     original, que es el que está en mi idioma. */
+     original, que es el que está en mi idioma. Sin activar, el
+     mensaje se escucha tocando «Escuchar» en su tarjeta. */
   var translationLang=fromLang==='es'?'ko':'es';
   var speakText=translationLang===sala.lang?translation:original;
   salaQueueSpeak(speakText);
@@ -2224,7 +2232,7 @@ function salaHtml(){
   var dentro=sala.status==='dentro';
   var conectando=sala.status==='conectando';
   var html='<h1>Conversación</h1>'+convSegHtml()
-    +'<p class="sub">Cada uno en su móvil: tú hablas o escribes en tu idioma, a la otra persona le llega traducido al suyo y su móvil se lo lee en voz alta. Y al revés.</p>'
+    +'<p class="sub">Cada uno en su móvil: tú hablas o escribes en tu idioma y a la otra persona le llega traducido al suyo. Y al revés. Los mensajes no se leen solos: para escuchar uno, toca «Escuchar» en ese mensaje.</p>'
     +'<div class="aviso-sala" role="note">'
     +'<p>Necesita internet en los dos móviles. La sala queda guardada en este móvil hasta que toques «Salir de la sala»: si la pantalla se apaga o pierdes la cobertura, no sales del chat; al despertar se reconecta solo y los mensajes guardados llegan entonces. El código es secreto: quien lo tenga puede entrar en la sala y leerla. Los mensajes van cifrados con ese código, así que el servicio público que los pasa no puede leerlos. Para traducir, tu texto pasa por un traductor gratuito (MyMemory y, si agota su cuota, Google): no mandes datos sensibles (contraseñas, banco…).</p>'
     +'<p class="ko" lang="ko">두 휴대폰 모두 인터넷이 필요해요. 화면이 꺼져도 방에서 나가지 않아요. 코드는 비밀이에요.</p>'
@@ -2305,7 +2313,7 @@ function salaHtml(){
           +'<p class="txt'+(translationLang==='ko'?' ko':'')+'"'+(translationLang==='ko'?' lang="ko"':'')+'>'+esc(m.translation)+'</p>'
           +(m.romanization?'<p class="rom">'+esc(m.romanization)+'</p>':'')
           +estadoMsg
-          +'<div class="fila"><button type="button" class="pill" data-act="speak-lang" data-text="'+esc(speakText)+'" data-lang="'+(sala.lang==='es'?'es-ES':'ko-KR')+'" aria-label="Repetir en voz alta: '+esc(speakText)+'">'+icon('volume-2',16)+' Repetir</button></div>'
+          +'<div class="fila"><button type="button" class="pill principal" data-act="speak-lang" data-text="'+esc(speakText)+'" data-lang="'+(sala.lang==='es'?'es-ES':'ko-KR')+'" aria-label="Escuchar en voz alta: '+esc(speakText)+'">'+icon('volume-2',16)+' Escuchar</button></div>'
           +'</article>';
       }).join('')
       +'</div></section>';
@@ -3143,7 +3151,7 @@ document.addEventListener('click',function(e){
   }
   else if(act==='sala-voice'){
     sala.voiceOn=!sala.voiceOn;
-    storeSet('coreano-sala-voz',sala.voiceOn);
+    storeSet('coreano-sala-voz-v2',sala.voiceOn);
     if(!sala.voiceOn){
       pararVoz();
       if(sala.speakTimer){clearTimeout(sala.speakTimer);sala.speakTimer=null;}
