@@ -25,12 +25,17 @@ con tarjetas y la gramática jugando.
   escanearlo con la cámara); el otro lo abre en su móvil, elige
   su idioma y entra.
   Cada uno habla o escribe en su idioma y al otro le llega
-  traducido. Al llegar un mensaje suena un fragmento de «Voz sin
-  rostro» (de Moussa) con vibración larga y, si diste permiso, sale
-  la notificación del móvil en la barra de notificaciones (en la
-  sala: «Probar sonido» para comprobarlo todo y «Activar
-  notificación en el móvil» si aún no diste permiso; la canción
-  suena por el volumen multimedia). No se lee solo: para escucharlo se
+  traducido. Con la app despierta, al llegar un mensaje suena un
+  pitido fuerte con vibración larga (volumen multimedia), sin
+  canción. Con la pantalla apagada o la app cerrada, Android
+  avisa con su sonido de notificación y vibración. Para eso, cada móvil
+  registra un timbre Web Push en ntfy.sh con un código secreto de
+  aviso de la sala; al enviar, el otro móvil publica ahí solo un
+  aviso genérico («mensaje nuevo»), nunca el texto. En la sala:
+  «Probar sonido», «Probar con pantalla apagada» (programa el
+  timbre a los 10 segundos para que apagues la pantalla) y
+  «Activar notificación en el móvil» si aún no diste permiso.
+  No se lee solo: para escucharlo se
   toca «Escuchar» en el mensaje (la lectura automática viene
   apagada y solo se activa con su interruptor en la sala).
   Necesita internet en los dos
@@ -47,7 +52,9 @@ con tarjetas y la gramática jugando.
   publiques ni mandes datos sensibles (para traducir, el texto
   pasa por MyMemory y, si agota su cuota, por Google). Los dos
   móviles deben tener esta versión: tras actualizar en GitHub,
-  cada uno debe abrir la app una vez con internet.
+  cada uno debe abrir la app una vez con internet, aceptar las
+  notificaciones y tocar «Probar con pantalla apagada» para
+  comprobar que suena con la pantalla apagada.
 - **Traductor y conversación**: traducen por MyMemory, un servicio
   gratuito sin clave con cuota diaria por conexión; si se agota,
   la app traduce por Google automáticamente y la conversación
