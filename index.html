@@ -204,6 +204,8 @@ input.texto-input{width:100%;border-radius:16px;border:1px solid var(--border);b
 input.texto-input:focus{border-color:var(--accent)}
 .sala-composer{position:sticky;bottom:calc(74px + env(safe-area-inset-bottom));z-index:5;background:var(--bg);padding:12px 0 4px;margin-top:16px}
 .turno .hora{font-size:12px;font-weight:600;color:var(--dim)}
+.turno .estado-msg{margin:8px 0 0;font-size:13px;font-weight:700;color:var(--dim)}
+.turno .estado-msg.ok{color:var(--green)}
 .qr-sala{display:block;width:264px;max-width:100%;height:auto;margin:12px auto 0;border-radius:12px;background:#fff;image-rendering:pixelated}
 .seg button{white-space:nowrap;font-size:15px}
 .sala-composer .btn-rojo,.sala-composer .btn-grande{white-space:nowrap;font-size:17px}
@@ -293,7 +295,8 @@ var tab='frases',masView='menu',category=null,query='',visible=PAGE,micLang='es-
 try{var savedTab=localStorage.getItem('coreano-pwa-tab');if(TABS.some(function(t){return t[0]===savedTab;}))tab=savedTab;}catch(e){}
 TABS.forEach(function(t){if(location.search.indexOf('tab='+t[0])>=0)tab=t[0];});
 function goTab(next){
-  if(tab==='conversacion'&&next!=='conversacion')convEnd();
+  if(tab==='conversacion'&&next!=='conversacion'){convEnd();salaReleaseWake();}
+  if(next==='conversacion'&&convMode==='sala')salaWakeCheck();
   if(!(tab==='mas'&&masView==='camara'&&next==='mas'))stopCamera();
   stopDictation();
   tab=next;visible=PAGE;
@@ -301,7 +304,7 @@ function goTab(next){
   render();window.scrollTo(0,0);
 }
 function goMas(view){
-  stopCamera();stopDictation();
+  stopCamera();stopDictation();salaReleaseWake();
   tab='mas';masView=view;
   try{localStorage.setItem('coreano-pwa-tab',tab);}catch(e){}
   render();window.scrollTo(0,0);
@@ -941,24 +944,51 @@ function convEnd(){
    Cada uno en su móvil: uno crea la sala y comparte el enlace
    (?sala=CODIGO) o el código; el otro entra con eso. Sin cuenta ni
    servidor propio: los dos móviles se conectan por WebSocket seguro
-   (wss) a un broker MQTT público gratuito y se pasan mensajes JSON
-   efímeros en un tema derivado del código. Nada se guarda en ningún
-   servidor: si el otro móvil no está dentro, el mensaje no le llega
-   después. El código es la llave (largo y aleatorio): quien lo
-   tenga, entra. Los mensajes van cifrados de extremo a extremo
-   (AES-GCM, clave derivada del código con HKDF): el broker solo ve
-   texto cifrado. Traduce MyMemory (con caché y catálogo, como el
-   resto de la app) y al recibir se lee en voz alta en tu idioma. */
+   (wss) a DOS brokers MQTT públicos gratuitos a la vez (antes se
+   alternaba entre uno y otro al reconectar y cada móvil podía
+   acabar en un broker distinto: no se veían). El código es la
+   llave (largo y aleatorio): quien lo tenga, entra. Los mensajes
+   van cifrados de extremo a extremo (AES-GCM, clave derivada del
+   código con HKDF): los brokers solo ven texto cifrado.
+   Arreglo 28-12-2026 (fallo real: al apagarse la pantalla se salía
+   del chat y los mensajes no llegaban): Android congela la app con
+   la pantalla apagada y corta el WebSocket, y antes los mensajes
+   eran efímeros (QoS 0, sesión limpia, presencia que caducaba a
+   los 26 s y «adiós» al recargar), así que se perdían. Ahora:
+   - la sala, los mensajes y lo no confirmado quedan guardados en
+     el móvil hasta tocar «Salir», y al reabrir la app se vuelve a
+     la sala y se reconecta solo, sin tocar nada;
+   - sesión MQTT persistente (sin limpiar) y QoS 1 en mensajes,
+     acuses y sincronización, para que el broker pueda guardar lo
+     cifrado mientras el otro móvil duerme;
+   - acuse de recibo por mensaje: lo no confirmado se reenvía al
+     reconectar, cuando el otro móvil despierta y cada 30 s, y el
+     otro móvil descarta duplicados por id;
+   - reconexión inmediata al encender la pantalla / volver a la
+     app / recuperar la red, sin esperas largas;
+   - mientras la sala está abierta se pide mantener la pantalla
+     encendida (Wake Lock, con interruptor: gasta más batería);
+   - «adiós» solo al tocar «Salir»: dormirse no es salirse, y la
+     presencia distingue «dentro» de «móvil dormido o sin conexión».
+   Traduce MyMemory/Google (con caché y catálogo, como el resto de
+   la app) y al recibir se lee en voz alta en tu idioma. */
 var SALA_BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
 var SALA_ALPHABET='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-var sala={code:'',joinCode:'',invited:false,
+var SALA_STORE_KEY='coreano-sala-activa-v1';
+var sala={code:'',joinCode:'',invited:false,restored:false,
   lang:storeGet('coreano-sala-idioma','es')==='ko'?'ko':'es',
   voiceOn:storeGet('coreano-sala-voz',true)!==false,
-  status:'fuera',peer:false,peerLang:'',lastPeerAt:0,
+  wakeOn:storeGet('coreano-sala-pantalla',true)!==false,
+  wakeLock:null,wakeStatus:'',
+  status:'fuera',peer:false,peerKnown:false,peerLeft:false,peerLang:'',
+  peerVersion:0,lastPeerAt:0,lastPresenceAt:0,lastSyncAt:0,lastFlushAt:0,
+  lastWakeCheckAt:0,lastVibrateAt:0,
   messages:[],input:'',error:'',notice:'',busy:false,listening:false,dictError:'',
-  ws:null,buffer:[],brokerIdx:0,attempts:0,wantConnected:false,topic:'',
-  clientId:'',packetId:0,msgSeq:0,seen:{},copied:'',key:null,keyFor:'',chain:null,
-  pingTimer:null,presenceTimer:null,peerTimer:null,reconnectTimer:null,connectTimer:null};
+  sockets:[],wantConnected:false,topic:'',cleanSession:false,
+  baseClientId:'',clientId:'',packetId:0,msgSeq:0,seen:{},copied:'',
+  key:null,keyFor:'',chain:null,speakTimer:null,speakQueue:[],
+  leaveWarned:false,clearWarned:false,
+  presenceTimer:null,peerTimer:null};
 function salaRandomChars(n){
   var out='',i;
   try{
@@ -970,7 +1000,93 @@ function salaRandomChars(n){
   }
   return out;
 }
-sala.clientId='coreano-'+salaRandomChars(12).toLowerCase();
+/* Identidad estable de la sala en este móvil (para que el broker
+   reconozca la sesión al despertar) con un sufijo por pestaña, para
+   que dos pestañas no se echen la una a la otra. */
+function salaTabSuffix(){
+  try{
+    var v=sessionStorage.getItem('coreano-sala-pestana');
+    if(!v){
+      v=salaRandomChars(6).toLowerCase();
+      sessionStorage.setItem('coreano-sala-pestana',v);
+    }
+    return v;
+  }catch(e){return salaRandomChars(6).toLowerCase();}
+}
+function salaNewClientId(){
+  sala.baseClientId='coreano-'+salaRandomChars(12).toLowerCase();
+  sala.clientId=sala.baseClientId+'-'+salaTabSuffix();
+}
+salaNewClientId();
+function salaSortMessages(){
+  sala.messages.sort(function(a,b){
+    if(a.ts!==b.ts)return a.ts-b.ts;
+    return String(a.mid||'')<String(b.mid||'')?-1:1;
+  });
+}
+function salaTrimMessages(){
+  if(sala.messages.length<=200)return;
+  var excess=sala.messages.length-200;
+  sala.messages=sala.messages.filter(function(m){
+    if(excess>0&&!(m.mine&&m.status!=='recibido')){excess--;return false;}
+    return true;
+  });
+  if(sala.messages.length>200)sala.messages=sala.messages.slice(-200);
+}
+function salaPendingCount(){
+  return sala.messages.filter(function(m){
+    return m.mine&&m.status!=='recibido';
+  }).length;
+}
+/* La sala queda guardada en ESTE móvil hasta tocar «Salir»: código,
+   mensajes, borrador y lo no confirmado. Así, si Android cierra la
+   app con la pantalla apagada, al reabrirla se vuelve al chat y se
+   reconecta solo, sin perder ni la sala ni los mensajes. */
+function salaSave(){
+  if(!sala.code||!sala.wantConnected)return;
+  salaTrimMessages();
+  storeSet(SALA_STORE_KEY,{
+    code:sala.code,lang:sala.lang,baseClientId:sala.baseClientId,
+    messages:sala.messages.slice(-200),
+    seen:Object.keys(sala.seen).slice(-200),
+    input:sala.input,peerLang:sala.peerLang,lastPeerAt:sala.lastPeerAt,
+    peerLeft:sala.peerLeft,savedAt:Date.now()
+  });
+}
+function salaClearSaved(){
+  try{localStorage.removeItem(SALA_STORE_KEY);}catch(e){}
+}
+function salaRestoreSaved(saved){
+  if(!saved||typeof saved!=='object')return false;
+  var code=salaCleanCode(saved.code||'');
+  if(code.length<12)return false;
+  sala.code=code;sala.joinCode=code;sala.invited=false;sala.restored=true;
+  sala.lang=saved.lang==='ko'?'ko':'es';
+  if(saved.baseClientId&&typeof saved.baseClientId==='string'){
+    sala.baseClientId=saved.baseClientId;
+    sala.clientId=sala.baseClientId+'-'+salaTabSuffix();
+  }else salaNewClientId();
+  sala.messages=Array.isArray(saved.messages)?saved.messages.filter(function(m){
+    return m&&typeof m==='object'&&typeof m.original==='string'
+      &&typeof m.translation==='string';
+  }).slice(-200):[];
+  salaSortMessages();
+  sala.seen={};
+  if(Array.isArray(saved.seen))saved.seen.slice(-200).forEach(function(mid){
+    if(typeof mid==='string'&&mid)sala.seen[mid]=true;
+  });
+  sala.input=typeof saved.input==='string'?saved.input.slice(0,600):'';
+  sala.peerLang=saved.peerLang==='ko'||saved.peerLang==='es'?saved.peerLang:'';
+  sala.lastPeerAt=typeof saved.lastPeerAt==='number'?saved.lastPeerAt:0;
+  sala.peerLeft=saved.peerLeft===true;
+  sala.peerKnown=!!sala.lastPeerAt||sala.peerLeft;
+  sala.peer=false;
+  sala.wantConnected=true;
+  sala.status='conectando';
+  sala.notice='Has vuelto a tu sala guardada. Reconectando solo…';
+  tab='conversacion';convMode='sala';
+  return true;
+}
 function salaNewCode(){
   var raw=salaRandomChars(20);
   return raw.slice(0,5)+'-'+raw.slice(5,10)+'-'+raw.slice(10,15)+'-'+raw.slice(15,20);
@@ -1004,15 +1120,28 @@ function salaLink(){
 }
 /* Si el enlace trae ?sala=CODIGO, se abre directamente aquí, listo
    para elegir idioma y tocar «Entrar» (ese toque también permite
-   que el móvil lea en voz alta lo que llegue). */
+   que el móvil lea en voz alta lo que llegue). Si ese código es el
+   de la sala ya guardada en este móvil, o si no hay enlace pero sí
+   sala guardada, se vuelve a ella y se reconecta solo al arrancar
+   (salaResumeSaved, al final): dormirse o cerrar la app no te saca
+   del chat. Solo «Salir de la sala» la borra. */
 (function(){
+  var saved=storeGet(SALA_STORE_KEY,null);
   var m=/[?&]sala=([^&#]+)/.exec(location.search||'');
+  var code='';
   if(m){
-    var code=salaCleanCode(decodeURIComponent(m[1]));
-    if(code.length>=12){
+    try{code=salaCleanCode(decodeURIComponent(m[1]));}
+    catch(e){code=salaCleanCode(m[1]);}
+  }
+  if(code.length>=12){
+    if(saved&&salaCleanCode(saved.code||'')===code){
+      salaRestoreSaved(saved);
+    }else{
       tab='conversacion';convMode='sala';
       sala.joinCode=code;sala.invited=true;
     }
+  }else if(saved){
+    salaRestoreSaved(saved);
   }
 })();
 /* --- MQTT 3.1.1 mínimo sobre WebSocket (sin librerías) --- */
@@ -1052,16 +1181,48 @@ function mqttPacket(type,body){
   }while(len>0);
   return new Uint8Array([type].concat(rl).concat(body));
 }
-function salaWsSend(bytes){
-  if(sala.ws&&sala.ws.readyState===1){
-    try{sala.ws.send(bytes);return true;}catch(e){return false;}
-  }
-  return false;
+function salaNextPacketId(){
+  sala.packetId=(sala.packetId%60000)+1;
+  return sala.packetId;
 }
-function salaPublish(obj){
-  if(sala.status!=='dentro')return false;
-  var body=mqttStr(sala.topic).concat(utf8Bytes(JSON.stringify(obj)));
-  return salaWsSend(mqttPacket(0x30,body));
+function salaAnyConnected(){
+  return sala.sockets.some(function(sock){
+    return !!(sock&&sock.connected&&sock.ws&&sock.ws.readyState===1);
+  });
+}
+function salaUpdateStatus(){
+  sala.status=!sala.wantConnected?'fuera'
+    :(salaAnyConnected()?'dentro':'conectando');
+}
+function salaReconnectAttempts(){
+  var max=0;
+  sala.sockets.forEach(function(sock){
+    if(sock&&sock.attempts>max)max=sock.attempts;
+  });
+  return max;
+}
+/* Se publica por los dos brokers a la vez: si uno se corta con la
+   pantalla apagada, el otro sigue; y los dos móviles siempre se
+   encuentran en al menos un broker. Los duplicados se descartan
+   por id de mensaje. QoS 1 (0x32) en mensajes/acuses/sync para que
+   el broker pueda guardarlos cifrados si el otro móvil duerme. */
+function salaPublish(obj,qos){
+  if(!sala.wantConnected||!sala.topic)return false;
+  var sent=false;
+  sala.sockets.forEach(function(sock){
+    if(!sock||!sock.connected||!sock.ws||sock.ws.readyState!==1)return;
+    var body=mqttStr(sala.topic);
+    if(qos){
+      var pid=salaNextPacketId();
+      body=body.concat([pid>>8,pid&255]);
+    }
+    body=body.concat(utf8Bytes(JSON.stringify(obj)));
+    try{
+      sock.ws.send(mqttPacket(qos?0x32:0x30,body));
+      sent=true;
+    }catch(e){}
+  });
+  return sent;
 }
 /* Cifrado de extremo a extremo: la clave se deriva del código de la
    sala (HKDF) y cada mensaje va con AES-GCM e IV aleatorio. El
@@ -1091,8 +1252,8 @@ function b64ToBytes(b64){
   for(var i=0;i<str.length;i++)out[i]=str.charCodeAt(i);
   return out;
 }
-function salaPublishEncrypted(kind,payload,extra){
-  if(sala.status!=='dentro')return Promise.resolve(false);
+function salaPublishEncrypted(kind,payload,extra,qos){
+  if(!sala.wantConnected||!salaAnyConnected())return Promise.resolve(false);
   return salaDeriveKey(sala.code).then(function(key){
     var iv=new Uint8Array(12);
     crypto.getRandomValues(iv);
@@ -1101,7 +1262,7 @@ function salaPublishEncrypted(kind,payload,extra){
         var obj={t:kind,id:sala.clientId,iv:bytesToB64(iv),
           ct:bytesToB64(new Uint8Array(ct)),ts:Date.now()};
         if(extra)for(var k in extra)obj[k]=extra[k];
-        return salaPublish(obj);
+        return salaPublish(obj,qos);
       });
   }).catch(function(){return false;});
 }
@@ -1114,12 +1275,105 @@ function salaDecrypt(obj){
   });
 }
 function salaPresence(){
-  salaPublishEncrypted('hola',{lang:sala.lang});
+  if(!salaAnyConnected())return;
+  sala.lastPresenceAt=Date.now();
+  salaPublishEncrypted('hola',{lang:sala.lang,v:2},null,0);
+}
+/* Sincronización al (re)conectar: digo qué mensajes ya tengo; el
+   otro móvil marca los suyos como recibidos y reenvía los que me
+   falten. Así llega lo enviado mientras este móvil dormía. */
+function salaSendSync(force){
+  if(!salaAnyConnected())return;
+  var now=Date.now();
+  if(!force&&now-sala.lastSyncAt<2000)return;
+  sala.lastSyncAt=now;
+  salaPublishEncrypted('sync',
+    {v:2,have:Object.keys(sala.seen).slice(-100)},null,1);
+}
+function salaMarkReceived(mid){
+  if(!mid)return false;
+  var changed=false;
+  sala.messages.forEach(function(m){
+    if(m.mine&&m.mid===mid&&m.status!=='recibido'){
+      m.status='recibido';changed=true;
+    }
+  });
+  if(changed){
+    sala.leaveWarned=false;sala.clearWarned=false;
+    salaSave();salaRender();
+  }
+  return changed;
+}
+/* Reenvía lo no confirmado (mismo id: el otro móvil descarta el
+   duplicado y vuelve a acusar recibo). */
+function salaFlushOutbox(force){
+  if(!salaAnyConnected())return Promise.resolve(false);
+  var now=Date.now();
+  if(!force&&now-sala.lastFlushAt<500)return Promise.resolve(false);
+  sala.lastFlushAt=now;
+  var pending=sala.messages.filter(function(m){
+    return m.mine&&m.mid&&m.status!=='recibido';
+  });
+  if(!pending.length)return Promise.resolve(true);
+  var chain=Promise.resolve();
+  pending.forEach(function(m){
+    chain=chain.then(function(){
+      return salaPublishEncrypted('msg',
+        {lang:m.fromLang,original:m.original,translation:m.translation,
+         romanization:m.romanization||'',mid:m.mid},
+        {mid:m.mid},1).then(function(sent){
+          if(sent&&m.status==='guardado')m.status='enviado';
+        });
+    });
+  });
+  return chain.then(function(){
+    salaSave();salaRender();
+    return true;
+  });
+}
+/* Pantalla encendida mientras la sala está abierta (si el móvil
+   deja): evita que se apague sola en mitad de la conversación.
+   Si se apaga a mano o se cambia de app, al volver se reconecta
+   solo y llegan los mensajes guardados. */
+function salaRequestWake(){
+  if(!sala.wantConnected||!sala.wakeOn)return;
+  if(document.visibilityState&&document.visibilityState!=='visible')return;
+  if(!navigator.wakeLock||!navigator.wakeLock.request){
+    if(sala.wakeStatus!=='no'){sala.wakeStatus='no';salaRender();}
+    return;
+  }
+  if(sala.wakeLock)return;
+  navigator.wakeLock.request('screen').then(function(lock){
+    sala.wakeLock=lock;sala.wakeStatus='si';
+    try{
+      lock.addEventListener('release',function(){
+        if(sala.wakeLock===lock)sala.wakeLock=null;
+      });
+    }catch(e){}
+    salaRender();
+  }).catch(function(){
+    sala.wakeStatus='no';salaRender();
+  });
+}
+function salaReleaseWake(){
+  if(sala.wakeLock){
+    var lock=sala.wakeLock;
+    sala.wakeLock=null;
+    try{lock.release();}catch(e){}
+  }
 }
 function salaClearTimers(){
-  ['pingTimer','presenceTimer','peerTimer','reconnectTimer','connectTimer'].forEach(function(k){
+  ['presenceTimer','peerTimer'].forEach(function(k){
     if(sala[k]){clearInterval(sala[k]);clearTimeout(sala[k]);sala[k]=null;}
   });
+  sala.sockets.forEach(function(sock){
+    if(!sock)return;
+    ['pingTimer','reconnectTimer','connectTimer'].forEach(function(k){
+      if(sock[k]){clearInterval(sock[k]);clearTimeout(sock[k]);sock[k]=null;}
+    });
+  });
+  if(sala.speakTimer){clearTimeout(sala.speakTimer);sala.speakTimer=null;}
+  sala.speakQueue=[];
 }
 function salaRender(){
   if(tab!=='conversacion'||convMode!=='sala')return;
@@ -1140,24 +1394,60 @@ function salaRender(){
     }
   }
 }
-function salaSetPeer(present,lang){
-  var changed=sala.peer!==present||(lang&&sala.peerLang!==lang);
-  sala.peer=present;
-  if(lang)sala.peerLang=lang;
-  if(present)sala.lastPeerAt=Date.now();
-  if(changed)salaRender();
+/* Presencia con memoria: «dentro» si se le ha oído hace poco;
+   si no, sigue en la sala pero su móvil está dormido o sin
+   conexión (no ha salido). Solo «adios» (tocar «Salir») lo marca
+   como salido. Devuelve true si acaba de volver. */
+function salaSetPeer(present,lang,version){
+  var wasPeer=sala.peer;
+  var changed=false;
+  if(present){
+    sala.lastPeerAt=Date.now();
+    if(!sala.peer){sala.peer=true;changed=true;}
+    if(!sala.peerKnown){sala.peerKnown=true;changed=true;}
+    if(sala.peerLeft){sala.peerLeft=false;changed=true;}
+    if(lang&&(lang==='ko'||lang==='es')&&sala.peerLang!==lang){
+      sala.peerLang=lang;changed=true;
+    }
+    if(version&&sala.peerVersion!==version){
+      sala.peerVersion=version;changed=true;
+    }
+  }else if(sala.peer){
+    sala.peer=false;changed=true;
+  }
+  if(changed){salaSave();salaRender();}
+  return present&&!wasPeer;
+}
+function salaPeerLeft(){
+  sala.peer=false;sala.peerKnown=true;sala.peerLeft=true;
+  salaSave();salaRender();
+}
+function salaQueueSpeak(text){
+  if(!sala.voiceOn)return;
+  sala.speakQueue.push(text);
+  if(sala.speakTimer)clearTimeout(sala.speakTimer);
+  /* Si llegan varios guardados de golpe al despertar, se lee el
+     último; los demás quedan en pantalla, sin pisarse la voz. */
+  sala.speakTimer=setTimeout(function(){
+    var queue=sala.speakQueue;
+    sala.speakQueue=[];sala.speakTimer=null;
+    if(queue.length){
+      hablar(queue[queue.length-1],sala.lang==='es'?'es-ES':'ko-KR',0.92);
+    }
+  },700);
 }
 function salaOnMessage(obj){
   if(!obj||typeof obj!=='object'||obj.id===sala.clientId)return;
-  if(obj.t==='adios'){salaSetPeer(false,'');return;}
-  if(obj.t!=='hola'&&obj.t!=='msg')return;
+  if(obj.t==='adios'){salaPeerLeft();return;}
+  if(obj.t!=='hola'&&obj.t!=='msg'&&obj.t!=='ack'&&obj.t!=='sync')return;
   if(obj.t==='msg'){
     var mid=String(obj.mid||'');
-    if(mid){
-      if(sala.seen[mid])return;
-      sala.seen[mid]=true;
-      var keys=Object.keys(sala.seen);
-      if(keys.length>200)keys.slice(0,keys.length-200).forEach(function(k){delete sala.seen[k];});
+    if(mid&&sala.seen[mid]){
+      /* Duplicado (otro broker o reenvío): no se repite en
+         pantalla, pero se vuelve a acusar recibo. */
+      if(salaSetPeer(true,'',0))salaPresence();
+      salaPublishEncrypted('ack',{mid:mid},null,1);
+      return;
     }
   }
   /* Descifrar en orden, uno tras otro, para que no se crucen. */
@@ -1169,157 +1459,333 @@ function salaOnMessage(obj){
 }
 function salaOnDecrypted(obj,payload){
   if(obj.t==='hola'){
-    var wasPeer=sala.peer;
-    salaSetPeer(true,payload.lang==='ko'||payload.lang==='es'?payload.lang:'');
-    /* Si acaba de entrar, puede no haber oído nuestro «hola». */
-    if(!wasPeer)salaPresence();
+    var returned=salaSetPeer(true,
+      payload.lang==='ko'||payload.lang==='es'?payload.lang:'',
+      typeof payload.v==='number'?payload.v:1);
+    if(returned){
+      /* Acaba de entrar o de despertar: que nos oiga ya (sin
+         esperar al siguiente «hola» de los 10 s), que sepa qué
+         mensajes ya tenemos y que le lleguen los guardados. */
+      salaPresence();
+      salaSendSync(true);
+      salaFlushOutbox(true);
+    }
+    return;
+  }
+  if(obj.t==='ack'){
+    if(salaSetPeer(true,'',2))salaPresence();
+    salaMarkReceived(String(payload.mid||''));
+    return;
+  }
+  if(obj.t==='sync'){
+    /* Ojo: la sincronización puede llegar antes que el «hola»;
+       si es lo primero que oímos del otro móvil, también hay que
+       contestar con presencia o no nos verá dentro. */
+    if(salaSetPeer(true,'',typeof payload.v==='number'?payload.v:2)){
+      salaPresence();
+    }
+    if(Array.isArray(payload.have)){
+      payload.have.forEach(function(mid){salaMarkReceived(String(mid||''));});
+    }
+    salaFlushOutbox(true);
     return;
   }
   var original=String(payload.original||'').slice(0,600);
   var translation=String(payload.translation||'').slice(0,1000);
   var fromLang=payload.lang==='ko'?'ko':'es';
   if(!original||!translation)return;
-  salaSetPeer(true,fromLang);
-  sala.messages.push({mine:false,fromLang:fromLang,original:original,
+  var mid=String(obj.mid||payload.mid||'');
+  if(mid&&sala.seen[mid]){
+    salaPublishEncrypted('ack',{mid:mid},null,1);
+    return;
+  }
+  if(salaSetPeer(true,fromLang,mid?2:1))salaPresence();
+  if(mid){
+    sala.seen[mid]=true;
+    var keys=Object.keys(sala.seen);
+    if(keys.length>200)keys.slice(0,keys.length-200).forEach(function(k){delete sala.seen[k];});
+  }
+  sala.messages.push({mine:false,mid:mid,fromLang:fromLang,original:original,
     translation:translation,romanization:String(payload.romanization||'').slice(0,500),
     ts:typeof obj.ts==='number'?obj.ts:Date.now()});
+  salaSortMessages();
+  salaSave();
+  if(mid)salaPublishEncrypted('ack',{mid:mid},null,1);
   salaRender();
-  try{if(navigator.vibrate)navigator.vibrate(80);}catch(e){}
+  var now=Date.now();
+  if(now-sala.lastVibrateAt>1000){
+    sala.lastVibrateAt=now;
+    try{if(navigator.vibrate)navigator.vibrate(80);}catch(e){}
+  }
   /* Leer en voz alta en MI idioma: la traducción viene en el otro
      idioma del que envió; si los dos elegimos el mismo, se lee el
      original, que es el que está en mi idioma. */
-  if(sala.voiceOn){
-    var translationLang=fromLang==='es'?'ko':'es';
-    var speakText=translationLang===sala.lang?translation:original;
-    hablar(speakText,sala.lang==='es'?'es-ES':'ko-KR',0.92);
+  var translationLang=fromLang==='es'?'ko':'es';
+  var speakText=translationLang===sala.lang?translation:original;
+  salaQueueSpeak(speakText);
+  if(tab==='conversacion'&&convMode==='sala'){
+    setTimeout(function(){window.scrollTo(0,document.body.scrollHeight);},60);
   }
-  setTimeout(function(){window.scrollTo(0,document.body.scrollHeight);},60);
 }
-function salaHandleBytes(data){
+function salaHandleBytes(sock,data){
   var bytes=data instanceof ArrayBuffer?new Uint8Array(data):data;
-  for(var i=0;i<bytes.length;i++)sala.buffer.push(bytes[i]);
-  while(sala.buffer.length>=2){
-    var type=sala.buffer[0]>>4;
-    var flags=sala.buffer[0]&15;
+  for(var i=0;i<bytes.length;i++)sock.buffer.push(bytes[i]);
+  while(sock.buffer.length>=2){
+    var type=sock.buffer[0]>>4;
+    var flags=sock.buffer[0]&15;
     var len=0,mult=1,pos=1,complete=false;
-    while(pos<sala.buffer.length&&pos<=5){
-      var b=sala.buffer[pos++];
+    while(pos<sock.buffer.length&&pos<=5){
+      var b=sock.buffer[pos++];
       len+=(b&127)*mult;
       mult*=128;
       if(!(b&128)){complete=true;break;}
     }
     if(!complete)return;
-    if(sala.buffer.length<pos+len)return;
-    var body=sala.buffer.slice(pos,pos+len);
-    sala.buffer=sala.buffer.slice(pos+len);
+    if(sock.buffer.length<pos+len)return;
+    var body=sock.buffer.slice(pos,pos+len);
+    sock.buffer=sock.buffer.slice(pos+len);
+    sock.lastSeen=Date.now();
     if(type===2){ /* CONNACK */
-      if(body[1]===0)salaConnected();
-      else salaSocketFailed();
+      if(body[1]===0)salaConnected(sock);
+      else if(!sala.cleanSession){
+        /* Si un broker no acepta sesión persistente, se reintenta
+           con sesión limpia: el reenvío con acuse sigue cubriendo
+           los mensajes guardados. */
+        sala.cleanSession=true;
+        salaSocketFailed(sock,true);
+      }else salaSocketFailed(sock,false);
     }else if(type===3){ /* PUBLISH */
       var topicLen=(body[0]<<8)|body[1];
       var off=2+topicLen;
-      if(((flags>>1)&3)>0)off+=2; /* QoS 1/2: id de paquete */
+      var qos=(flags>>1)&3;
+      if(qos>0){
+        var pid=(body[off]<<8)|body[off+1];
+        off+=2;
+        if(qos===1&&sock.ws&&sock.ws.readyState===1){
+          try{sock.ws.send(mqttPacket(0x40,[pid>>8,pid&255]));}catch(e){}
+        }
+      }
       try{salaOnMessage(JSON.parse(utf8Text(body.slice(off))));}catch(e){}
     }
-    /* SUBACK y PINGRESP no necesitan nada. */
+    /* SUBACK, PUBACK y PINGRESP no necesitan nada más. */
   }
 }
-function salaConnected(){
-  sala.status='dentro';sala.attempts=0;sala.error='';
-  if(sala.connectTimer){clearTimeout(sala.connectTimer);sala.connectTimer=null;}
-  sala.packetId=(sala.packetId+1)%60000+1;
-  salaWsSend(mqttPacket(0x82,[sala.packetId>>8,sala.packetId&255]
-    .concat(mqttStr(sala.topic)).concat([0])));
-  salaPresence();
-  if(sala.pingTimer)clearInterval(sala.pingTimer);
-  sala.pingTimer=setInterval(function(){salaWsSend(new Uint8Array([0xc0,0]));},25000);
+function salaStartGlobalTimers(){
   if(sala.presenceTimer)clearInterval(sala.presenceTimer);
   sala.presenceTimer=setInterval(salaPresence,10000);
   if(sala.peerTimer)clearInterval(sala.peerTimer);
   sala.peerTimer=setInterval(function(){
-    if(sala.peer&&Date.now()-sala.lastPeerAt>26000)salaSetPeer(false,'');
+    /* Dormido no es salido: solo deja de figurar «dentro». */
+    if(sala.peer&&Date.now()-sala.lastPeerAt>35000)salaSetPeer(false,'',0);
+    /* Red de seguridad: lo no confirmado se reenvía cada 30 s. */
+    if(salaPendingCount()>0&&Date.now()-sala.lastFlushAt>30000){
+      salaFlushOutbox(false);
+    }
   },5000);
+}
+function salaConnected(sock){
+  sock.connected=true;sock.attempts=0;sock.lastSeen=Date.now();
+  sala.error='';
+  if(sock.connectTimer){clearTimeout(sock.connectTimer);sock.connectTimer=null;}
+  var pid=salaNextPacketId();
+  if(sock.ws&&sock.ws.readyState===1){
+    try{
+      /* Suscripción QoS 1: el broker guarda lo cifrado mientras
+         este móvil duerme y lo entrega al reconectar. */
+      sock.ws.send(mqttPacket(0x82,[pid>>8,pid&255]
+        .concat(mqttStr(sala.topic)).concat([1])));
+    }catch(e){}
+  }
+  salaUpdateStatus();
+  salaStartGlobalTimers();
+  if(sock.pingTimer)clearInterval(sock.pingTimer);
+  sock.pingTimer=setInterval(function(){
+    if(sock.ws&&sock.ws.readyState===1){
+      try{sock.ws.send(new Uint8Array([0xc0,0]));}catch(e){}
+    }
+  },15000);
+  salaPresence();
+  salaSendSync(true);
+  salaFlushOutbox(true);
+  salaRequestWake();
+  salaSave();
   salaRender();
 }
-function salaSocketFailed(){
-  if(sala.ws){
-    var ws=sala.ws;
-    sala.ws=null;
-    try{ws.close();}catch(e){}
-  }
-  salaScheduleReconnect();
-}
-function salaScheduleReconnect(){
-  if(!sala.wantConnected)return;
-  sala.status='conectando';
-  salaSetPeer(false,'');
-  sala.attempts++;
-  sala.brokerIdx=(sala.brokerIdx+1)%SALA_BROKERS.length;
-  var delay=Math.min(15000,2000+sala.attempts*1500);
-  if(sala.reconnectTimer)clearTimeout(sala.reconnectTimer);
-  sala.reconnectTimer=setTimeout(function(){
-    sala.reconnectTimer=null;
-    salaOpenSocket();
+function salaSocketFailed(sock,immediate){
+  if(!sock)return;
+  if(sock.connectTimer){clearTimeout(sock.connectTimer);sock.connectTimer=null;}
+  if(sock.pingTimer){clearInterval(sock.pingTimer);sock.pingTimer=null;}
+  if(sock.reconnectTimer){clearTimeout(sock.reconnectTimer);sock.reconnectTimer=null;}
+  sock.connected=false;
+  var ws=sock.ws;
+  sock.ws=null;
+  if(ws){try{ws.close();}catch(e){}}
+  salaUpdateStatus();
+  if(!sala.wantConnected){salaRender();return;}
+  sock.attempts++;
+  var delays=[500,1000,2000,4000,8000,15000];
+  var delay=immediate?0:delays[Math.min(sock.attempts-1,delays.length-1)];
+  sock.reconnectTimer=setTimeout(function(){
+    sock.reconnectTimer=null;
+    salaOpenSocket(sock.brokerIdx);
   },delay);
   salaRender();
 }
-function salaOpenSocket(){
+function salaOpenSocket(brokerIdx){
   if(!sala.wantConnected)return;
   if(typeof WebSocket==='undefined'){
     sala.status='error';
     sala.error='Este navegador no permite conectar con la sala. Prueba con Chrome actualizado.';
     salaRender();return;
   }
-  sala.status='conectando';
-  sala.buffer=[];
+  var sock=sala.sockets[brokerIdx];
+  if(!sock){
+    sock={brokerIdx:brokerIdx,ws:null,buffer:[],connected:false,
+      attempts:0,lastSeen:0,pingTimer:null,reconnectTimer:null,
+      connectTimer:null};
+    sala.sockets[brokerIdx]=sock;
+  }
+  if(sock.ws&&(sock.ws.readyState===0||sock.ws.readyState===1))return;
+  if(sock.reconnectTimer){clearTimeout(sock.reconnectTimer);sock.reconnectTimer=null;}
+  sock.buffer=[];sock.connected=false;
   var ws;
-  try{ws=new WebSocket(SALA_BROKERS[sala.brokerIdx],'mqtt');}
-  catch(e){salaScheduleReconnect();return;}
-  sala.ws=ws;
+  try{ws=new WebSocket(SALA_BROKERS[brokerIdx],'mqtt');}
+  catch(e){salaSocketFailed(sock,false);return;}
+  sock.ws=ws;
   ws.binaryType='arraybuffer';
-  if(sala.connectTimer)clearTimeout(sala.connectTimer);
-  sala.connectTimer=setTimeout(function(){
-    if(sala.ws===ws&&sala.status!=='dentro')salaSocketFailed();
-  },12000);
+  if(sock.connectTimer)clearTimeout(sock.connectTimer);
+  sock.connectTimer=setTimeout(function(){
+    if(sock.ws===ws&&!sock.connected)salaSocketFailed(sock,false);
+  },10000);
   ws.onopen=function(){
-    if(sala.ws!==ws)return;
-    var body=mqttStr('MQTT').concat([4,2,0,60]).concat(mqttStr(sala.clientId));
-    try{ws.send(mqttPacket(0x10,body));}catch(e){salaSocketFailed();}
+    if(sock.ws!==ws)return;
+    /* Sesión persistente (cleanSession=0) y keepalive de 30 s: el
+       broker reconoce este móvil al despertar y le entrega lo que
+       le guardó cifrado. */
+    var flags=sala.cleanSession?2:0;
+    var body=mqttStr('MQTT').concat([4,flags,0,30])
+      .concat(mqttStr(sala.clientId));
+    try{ws.send(mqttPacket(0x10,body));}
+    catch(e){salaSocketFailed(sock,false);}
   };
   ws.onmessage=function(ev){
-    if(sala.ws!==ws)return;
-    if(ev.data instanceof ArrayBuffer)salaHandleBytes(ev.data);
+    if(sock.ws!==ws)return;
+    if(ev.data instanceof ArrayBuffer)salaHandleBytes(sock,ev.data);
     else if(ev.data&&ev.data.arrayBuffer){
       ev.data.arrayBuffer().then(function(buf){
-        if(sala.ws===ws)salaHandleBytes(buf);
+        if(sock.ws===ws)salaHandleBytes(sock,buf);
       }).catch(function(){});
     }
   };
-  ws.onerror=function(){if(sala.ws===ws)salaSocketFailed();};
-  ws.onclose=function(){if(sala.ws===ws){sala.ws=null;salaScheduleReconnect();}};
+  ws.onerror=function(){if(sock.ws===ws)salaSocketFailed(sock,false);};
+  ws.onclose=function(){if(sock.ws===ws)salaSocketFailed(sock,false);};
+  salaUpdateStatus();
   salaRender();
 }
-function salaConnect(code){
+function salaOpenSockets(){
+  for(var i=0;i<SALA_BROKERS.length;i++)salaOpenSocket(i);
+}
+function salaForceReconnect(){
+  if(!sala.wantConnected)return;
+  sala.sockets.forEach(function(sock){
+    if(!sock)return;
+    if(sock.reconnectTimer){clearTimeout(sock.reconnectTimer);sock.reconnectTimer=null;}
+    if(sock.connectTimer){clearTimeout(sock.connectTimer);sock.connectTimer=null;}
+    if(sock.pingTimer){clearInterval(sock.pingTimer);sock.pingTimer=null;}
+    sock.attempts=0;sock.connected=false;
+    var ws=sock.ws;sock.ws=null;
+    if(ws){try{ws.close();}catch(e){}}
+  });
+  salaUpdateStatus();
+  salaOpenSockets();
+  salaRender();
+}
+/* Al encender la pantalla, volver a la app o recuperar la red:
+   reconectar YA, sin esperar a los reintentos. Si un socket parece
+   abierto pero lleva demasiado sin dar señales (medio abierto tras
+   dormir), se cierra y se abre de nuevo. */
+function salaWakeCheck(){
+  if(!sala.wantConnected||!sala.code)return;
+  salaRequestWake();
+  var now=Date.now();
+  var anyAlive=false;
+  sala.sockets.forEach(function(sock){
+    if(!sock||!sock.ws)return;
+    if(sock.connected&&sock.ws.readyState===1){
+      if(now-(sock.lastSeen||0)>45000){
+        var ws=sock.ws;
+        sock.ws=null;sock.connected=false;
+        if(sock.pingTimer){clearInterval(sock.pingTimer);sock.pingTimer=null;}
+        try{ws.close();}catch(e){}
+      }else anyAlive=true;
+    }
+  });
+  salaUpdateStatus();
+  if(!anyAlive){
+    sala.sockets.forEach(function(sock){
+      if(!sock)return;
+      if(sock.reconnectTimer){clearTimeout(sock.reconnectTimer);sock.reconnectTimer=null;}
+      sock.attempts=0;
+    });
+    salaOpenSockets();
+  }else if(now-sala.lastWakeCheckAt>5000){
+    sala.sockets.forEach(function(sock){
+      if(sock&&sock.connected&&sock.ws&&sock.ws.readyState===1){
+        try{sock.ws.send(new Uint8Array([0xc0,0]));}catch(e){}
+      }
+    });
+    if(now-sala.lastPresenceAt>3000)salaPresence();
+    salaSendSync(true);
+    salaFlushOutbox(true);
+  }
+  sala.lastWakeCheckAt=now;
+  salaRender();
+}
+function salaConnect(code,keepState){
   if(!salaCryptoOk()){
     sala.status='error';
     sala.error='Este navegador no permite cifrar la sala, y sin cifrado no se abre. Abre la app desde su enlace https (o instalada) y vuelve a intentarlo.';
     salaRender();return;
   }
-  sala.code=code;
+  var sameCode=sala.code===code;
+  sala.code=code;sala.joinCode=code;
   sala.topic=salaTopicFor(code);
   sala.wantConnected=true;
-  sala.attempts=0;sala.brokerIdx=0;
-  sala.error='';sala.notice='';sala.peer=false;sala.peerLang='';
+  sala.cleanSession=false;
+  sala.error='';
+  if(!keepState){
+    sala.notice='';sala.peer=false;sala.peerKnown=false;
+    sala.peerLeft=false;sala.peerLang='';sala.peerVersion=0;
+    sala.lastPeerAt=0;
+    if(!sameCode)salaNewClientId();
+  }
   try{
     if(window.history&&history.replaceState){
       history.replaceState(null,'',location.pathname+'?sala='+code);
     }
   }catch(e){}
-  salaOpenSocket();
+  salaUpdateStatus();
+  salaSave();
+  salaRequestWake();
+  salaOpenSockets();
+  salaRender();
+}
+/* Al arrancar la app: si había una sala guardada, se vuelve a ella
+   y se reconecta solo. */
+function salaResumeSaved(){
+  if(sala.wantConnected&&sala.code&&!sala.sockets.length){
+    salaConnect(sala.code,true);
+  }
+}
+function salaResetForNewRoom(){
+  sala.messages=[];sala.seen={};sala.input='';
+  sala.invited=false;sala.restored=false;
+  sala.leaveWarned=false;sala.clearWarned=false;
+  salaNewClientId();
 }
 function salaCreate(){
-  sala.messages=[];sala.seen={};sala.invited=false;
-  salaConnect(salaNewCode());
+  salaResetForNewRoom();
+  salaConnect(salaNewCode(),false);
 }
 function salaJoin(){
   var code=salaCleanCode(sala.joinCode);
@@ -1327,16 +1793,37 @@ function salaJoin(){
     sala.error='Ese código no parece completo. Pega el código entero o el enlace que te compartieron.';
     salaRender();return;
   }
-  sala.messages=[];sala.seen={};sala.invited=false;
-  salaConnect(code);
+  if(sala.wantConnected&&sala.code===code){
+    sala.invited=false;
+    salaWakeCheck();
+    salaRender();
+    return;
+  }
+  salaResetForNewRoom();
+  salaConnect(code,false);
 }
 function salaLeave(){
-  salaPublish({t:'adios',id:sala.clientId,ts:Date.now()});
+  var pending=salaPendingCount();
+  if(pending>0&&!sala.leaveWarned){
+    sala.leaveWarned=true;
+    sala.error='Tienes '+pending+' mensaje(s) sin confirmar. Si sales ahora, puede que no lleguen. Espera a que ponga «Recibido» o toca «Salir de la sala» otra vez para salir igualmente.';
+    salaRender();
+    return;
+  }
+  salaPublish({t:'adios',id:sala.clientId,ts:Date.now()},1);
   sala.wantConnected=false;
   salaClearTimers();
-  if(sala.ws){try{sala.ws.close();}catch(e){}sala.ws=null;}
-  sala.status='fuera';sala.peer=false;sala.peerLang='';
-  sala.code='';sala.joinCode='';sala.messages=[];sala.seen={};sala.key=null;sala.keyFor='';
+  sala.sockets.forEach(function(sock){
+    if(sock&&sock.ws){try{sock.ws.close();}catch(e){}sock.ws=null;}
+  });
+  sala.sockets=[];
+  salaReleaseWake();
+  salaClearSaved();
+  sala.status='fuera';sala.peer=false;sala.peerKnown=false;
+  sala.peerLeft=false;sala.peerLang='';sala.peerVersion=0;sala.lastPeerAt=0;
+  sala.code='';sala.joinCode='';sala.messages=[];sala.seen={};
+  sala.input='';sala.key=null;sala.keyFor='';sala.restored=false;
+  sala.leaveWarned=false;sala.clearWarned=false;
   sala.error='';sala.busy=false;sala.listening=false;
   sala.notice='Has salido de la sala.';
   try{
@@ -1370,12 +1857,14 @@ function salaSend(rawText,typed){
     sala.error='Escribe algo o toca «Hablar» para decirlo.';
     salaRender();return;
   }
-  if(sala.status!=='dentro'){
-    sala.error='Todavía no estás conectado a la sala. Espera a que ponga «Dentro de la sala».';
+  if(!sala.wantConnected||!sala.code){
+    sala.error='Primero crea una sala o entra en una con su código.';
     sala.input=text;
     salaRender();return;
   }
+  salaRequestWake();
   sala.busy=true;sala.error='';sala.dictError='';
+  sala.leaveWarned=false;sala.clearWarned=false;
   salaRender();
   /* Vigilante: pase lo que pase (traductor colgado, cifrado que no
      responde), el botón nunca queda bloqueado en «Traduciendo…». */
@@ -1385,6 +1874,7 @@ function salaSend(rawText,typed){
     settled=true;
     sala.busy=false;
     sala.input=text;
+    salaSave();
     sala.error='La traducción está tardando demasiado y no se ha enviado. Tu texto sigue aquí: toca «Enviar» otra vez.';
     salaRender();
   },20000);
@@ -1396,32 +1886,41 @@ function salaSend(rawText,typed){
     return true;
   }
   translateText(text,sala.lang).then(function(out){
+    if(!settle())return;
+    /* Primero se guarda en este móvil y después se envía: aunque
+       la pantalla se apague o se corte la conexión, el mensaje no
+       se pierde; se reenvía solo hasta que el otro móvil acuse
+       recibo («Recibido» en pantalla). */
     var mid=sala.clientId+'-'+Date.now()+'-'+(++sala.msgSeq);
-    return salaPublishEncrypted('msg',
+    var message={mine:true,mid:mid,fromLang:sala.lang,original:text,
+      translation:out.translation,romanization:out.romanization||'',
+      ts:Date.now(),status:'guardado'};
+    sala.messages.push(message);
+    salaSortMessages();
+    sala.input='';
+    salaSave();
+    salaRender();
+    setTimeout(function(){window.scrollTo(0,document.body.scrollHeight);},60);
+    if(typed){
+      var el=document.getElementById('sala-input');
+      if(el)el.focus();
+    }
+    salaPublishEncrypted('msg',
       {lang:sala.lang,original:text,translation:out.translation,
-       romanization:out.romanization||''},
-      {mid:mid}).then(function(sent){
-        if(!settle())return;
-        if(!sent){
-          sala.input=text;
-          sala.error='Se cortó la conexión justo al enviar. Tu texto sigue aquí: reinténtalo cuando vuelva «Dentro de la sala».';
-          salaRender();return;
-        }
-        sala.messages.push({mine:true,fromLang:sala.lang,original:text,
-          translation:out.translation,romanization:out.romanization||'',ts:Date.now()});
-        sala.input='';
-        salaRender();
-        setTimeout(function(){window.scrollTo(0,document.body.scrollHeight);},60);
-        /* Si escribías, el campo queda listo para el siguiente
-           mensaje sin tener que tocarlo otra vez. */
-        if(typed){
-          var el=document.getElementById('sala-input');
-          if(el)el.focus();
+       romanization:out.romanization||'',mid:mid},
+      {mid:mid},1).then(function(sent){
+        if(sent&&message.status==='guardado'){
+          message.status='enviado';
+          salaSave();salaRender();
+        }else if(!sent){
+          sala.notice='Mensaje guardado en este móvil: se enviará solo en cuanto vuelva la conexión.';
+          salaRender();
         }
       });
   }).catch(function(err){
     if(!settle())return;
     sala.input=text;
+    salaSave();
     sala.error=(err&&err.message?err.message:'No se pudo traducir ahora mismo.')
       +' Tu texto sigue aquí para reintentarlo.';
     salaRender();
@@ -1727,15 +2226,18 @@ function salaHtml(){
   var html='<h1>Conversación</h1>'+convSegHtml()
     +'<p class="sub">Cada uno en su móvil: tú hablas o escribes en tu idioma, a la otra persona le llega traducido al suyo y su móvil se lo lee en voz alta. Y al revés.</p>'
     +'<div class="aviso-sala" role="note">'
-    +'<p>Necesita internet en los dos móviles. El código es secreto: quien lo tenga puede entrar en la sala y leerla. Los mensajes van cifrados con ese código, así que el servicio público que los pasa no puede leerlos ni los guarda; si el otro móvil no está dentro, no le llegan después. Para traducir, tu texto pasa por un traductor gratuito (MyMemory y, si agota su cuota, Google): no mandes datos sensibles (contraseñas, banco…).</p>'
-    +'<p class="ko" lang="ko">두 휴대폰 모두 인터넷이 필요해요. 코드는 비밀이에요.</p>'
+    +'<p>Necesita internet en los dos móviles. La sala queda guardada en este móvil hasta que toques «Salir de la sala»: si la pantalla se apaga o pierdes la cobertura, no sales del chat; al despertar se reconecta solo y los mensajes guardados llegan entonces. El código es secreto: quien lo tenga puede entrar en la sala y leerla. Los mensajes van cifrados con ese código, así que el servicio público que los pasa no puede leerlos. Para traducir, tu texto pasa por un traductor gratuito (MyMemory y, si agota su cuota, Google): no mandes datos sensibles (contraseñas, banco…).</p>'
+    +'<p class="ko" lang="ko">두 휴대폰 모두 인터넷이 필요해요. 화면이 꺼져도 방에서 나가지 않아요. 코드는 비밀이에요.</p>'
     +'</div>'
     +'<p style="margin:16px 0 0;font-weight:800">Mi idioma · <span class="ko" lang="ko">내 언어</span></p>'
     +'<div class="seg" style="margin-top:8px" role="group" aria-label="Mi idioma">'
     +'<button type="button" data-act="sala-lang" data-lang="es" class="'+(sala.lang==='es'?'on':'')+'" aria-pressed="'+(sala.lang==='es')+'">Español</button>'
     +'<button type="button" data-act="sala-lang" data-lang="ko" class="'+(sala.lang==='ko'?'on':'')+'" aria-pressed="'+(sala.lang==='ko')+'"><span class="ko" lang="ko">한국어</span> Coreano</button>'
     +'</div>'
-    +'<div class="fila"><button type="button" class="pill'+(sala.voiceOn?' principal':'')+'" data-act="sala-voice" aria-pressed="'+sala.voiceOn+'" aria-label="Leer en voz alta lo que reciba">'+icon('volume-2',18)+' Leer en voz alta lo que reciba: '+(sala.voiceOn?'sí':'no')+'</button></div>'
+    +'<div class="fila"><button type="button" class="pill'+(sala.voiceOn?' principal':'')+'" data-act="sala-voice" aria-pressed="'+sala.voiceOn+'" aria-label="Leer en voz alta lo que reciba">'+icon('volume-2',18)+' Leer en voz alta lo que reciba: '+(sala.voiceOn?'sí':'no')+'</button>'
+    +'<button type="button" class="pill'+(sala.wakeOn?' principal':'')+'" data-act="sala-wake" aria-pressed="'+sala.wakeOn+'" aria-label="Mantener la pantalla encendida mientras estoy en la sala">'+icon('smartphone',18)+' Pantalla encendida en la sala: '+(sala.wakeOn?'sí':'no')+'</button></div>'
+    +(sala.wakeOn&&sala.wakeStatus==='no'&&sala.wantConnected?'<p class="aviso" role="status">Este móvil no deja mantener la pantalla encendida desde la app. No pasa nada: si se apaga, la sala no se cierra y al encenderla se reconecta solo.</p>':'')
+    +(sala.wakeOn?'<p class="sub">Con la pantalla encendida gasta más batería; apágalo arriba si quieres. Aunque se apague, no sales de la sala.</p>':'')
     +(sala.notice?'<p class="aviso" role="status">'+esc(sala.notice)+'</p>':'')
     +(sala.error?'<p class="aviso rojo" role="alert">'+esc(sala.error)+'</p>':'')
     +(sala.dictError?'<p class="aviso rojo" role="alert">'+esc(sala.dictError)+'</p>':'');
@@ -1759,10 +2261,10 @@ function salaHtml(){
     html+=sala.invited?(entrarHtml+crearHtml):(crearHtml+entrarHtml);
     return html;
   }
-  var estadoTxt=dentro?'Dentro de la sala':'Conectando con la sala…';
+  var estadoTxt=dentro?'Dentro de la sala':'Reconectando con la sala automáticamente…';
   html+='<section class="card" style="margin-top:16px" aria-label="Tu sala">'
     +'<p class="estado-sala" role="status"><span class="punto '+(dentro?'verde':'hablando')+'"></span>'+estadoTxt+'</p>'
-    +(conectando&&sala.attempts>=2?'<p class="sub">No consigo conectar todavía. Revisa tu internet; sigo reintentando solo.</p>':'')
+    +(conectando&&salaReconnectAttempts()>=2?'<p class="sub">No consigo conectar todavía. Revisa tu internet; sigo reintentando solo y tus mensajes quedan guardados.</p>':'')
     +'<p class="sub" style="margin-top:12px">Código de la sala (secreto):</p>'
     +'<p class="codigo-sala">'+esc(sala.code)+'</p>'
     +'<p class="enlace-sala">'+esc(salaLink())+'</p>'
@@ -1773,8 +2275,12 @@ function salaHtml(){
     +'<button type="button" class="pill" data-act="sala-copy-link" aria-label="Copiar el enlace de la sala">'+icon('copy',18)+' <span>'+(sala.copied==='enlace'?'Enlace copiado':'Copiar enlace')+'</span></button>'
     +'<button type="button" class="pill" data-act="sala-copy-code" aria-label="Copiar el código de la sala">'+icon('copy',18)+' <span>'+(sala.copied==='codigo'?'Código copiado':'Copiar código')+'</span></button>'
     +'</div>'
-    +'<p class="estado-sala" style="margin-top:14px" role="status"><span class="punto '+(sala.peer?'verde':'')+'"></span>'
-    +(sala.peer?'La otra persona está dentro':'Esperando a la otra persona…')+'</p>'
+    +'<p class="estado-sala" style="margin-top:14px" role="status"><span class="punto '+(sala.peer?'verde':(sala.peerKnown&&!sala.peerLeft?'hablando':''))+'"></span>'
+    +(sala.peer?'La otra persona está dentro'
+      :(sala.peerLeft?'La otra persona salió de la sala'
+      :(sala.peerKnown?'La otra persona sigue en la sala, pero su móvil está dormido o sin conexión. Tus mensajes quedan guardados y le llegan al despertar.'
+      :'Esperando a la otra persona…')))+'</p>'
+    +(sala.peerKnown&&sala.peerVersion===1?'<p class="aviso rojo" role="alert">El otro móvil tiene la versión antigua de la app: que la abra con internet para actualizarla, o sus mensajes pueden perderse si se le apaga la pantalla.</p>':'')
     +(sala.peer&&sala.peerLang&&sala.peerLang===sala.lang
       ?'<p class="aviso rojo" role="alert">Los dos habéis elegido el mismo idioma. Que uno cambie el suyo arriba para que la traducción llegue en el idioma correcto.</p>':'')
     +'<div class="fila">'
@@ -1789,11 +2295,16 @@ function salaHtml(){
         var quien=m.mine?'Tú':'La otra persona';
         var idioma=m.fromLang==='es'?'español':'coreano';
         var speakText=translationLang===sala.lang?m.translation:m.original;
+        var estadoMsg='';
+        if(m.mine&&m.status==='recibido')estadoMsg='<p class="estado-msg ok">✓ Recibido en el otro móvil</p>';
+        else if(m.mine&&m.status==='enviado')estadoMsg='<p class="estado-msg">Enviado · esperando a que el otro móvil lo confirme (si está dormido, llegará al despertar)</p>';
+        else if(m.mine)estadoMsg='<p class="estado-msg">Guardado en este móvil · se enviará solo al volver la conexión</p>';
         return '<article class="turno '+(m.mine?'yo':'el')+'">'
           +'<p class="quien">'+quien+' ('+idioma+'): '+esc(m.original)
           +' <span class="hora">'+salaHora(m.ts)+'</span></p>'
           +'<p class="txt'+(translationLang==='ko'?' ko':'')+'"'+(translationLang==='ko'?' lang="ko"':'')+'>'+esc(m.translation)+'</p>'
           +(m.romanization?'<p class="rom">'+esc(m.romanization)+'</p>':'')
+          +estadoMsg
           +'<div class="fila"><button type="button" class="pill" data-act="speak-lang" data-text="'+esc(speakText)+'" data-lang="'+(sala.lang==='es'?'es-ES':'ko-KR')+'" aria-label="Repetir en voz alta: '+esc(speakText)+'">'+icon('volume-2',16)+' Repetir</button></div>'
           +'</article>';
       }).join('')
@@ -1801,7 +2312,9 @@ function salaHtml(){
   }else{
     html+='<p class="aviso" role="status">'+(sala.peer
       ?'Ya estáis los dos dentro. Habla o escribe abajo y se lo mando traducido.'
-      :'Comparte el enlace y espera a que entre. En cuanto esté dentro, aquí pondrá «La otra persona está dentro».')
+      :(sala.peerKnown&&!sala.peerLeft
+        ?'Puedes escribir ya: tus mensajes quedan guardados y le llegan en cuanto su móvil despierte.'
+        :'Comparte el enlace y espera a que entre. En cuanto esté dentro, aquí pondrá «La otra persona está dentro».'))
       +'</p>';
   }
   html+='<div class="sala-composer">'
@@ -1810,7 +2323,7 @@ function salaHtml(){
     +(sala.lang==='es'?'Escribe en español…':'한국어로 쓰세요…')+'">'+esc(sala.input)+'</textarea></label>'
     +'<div class="dos">'
     +'<button type="button" class="btn-rojo'+(sala.listening?' listening':'')+'" data-act="sala-mic" '+(sala.busy?'disabled':'')+' aria-label="'+(sala.listening?'Parar el micrófono':'Hablar en mi idioma y enviarlo traducido')+'">'+icon('mic',22)+' '+(sala.listening?'Escuchando… toca para parar':'Hablar · <span class="ko" lang="ko">말하기</span>')+'</button>'
-    +'<button type="button" class="btn-grande" data-act="sala-send" '+(sala.busy||!dentro?'disabled':'')+' aria-label="Traducir y enviar el texto a la otra persona">'+icon('send',22)+' '+(sala.busy?'Traduciendo…':'Enviar · <span class="ko" lang="ko">보내기</span>')+'</button>'
+    +'<button type="button" class="btn-grande" data-act="sala-send" '+(sala.busy?'disabled':'')+' aria-label="Traducir y enviar el texto a la otra persona">'+icon('send',22)+' '+(sala.busy?'Traduciendo…':'Enviar · <span class="ko" lang="ko">보내기</span>')+'</button>'
     +'</div></div>';
   return html;
 }
@@ -1822,13 +2335,22 @@ function bindSala(){
   var input=document.getElementById('sala-input');
   if(input)input.addEventListener('input',function(){
     sala.input=input.value;
+    salaSave();
     /* Al volver a escribir, el aviso de error anterior sobra. */
     if(sala.error){sala.error='';salaRender();}
   });
 }
-window.addEventListener('beforeunload',function(){
-  salaPublish({t:'adios',id:sala.clientId,ts:Date.now()});
+/* Dormirse, recargar o cerrar la app NO es salir de la sala: solo
+   se guarda el estado. «Adiós» solo lo manda «Salir de la sala».
+   Al volver (pantalla encendida, app en primer plano, red de
+   vuelta) se reconecta al instante. */
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='visible')salaWakeCheck();
+  else salaSave();
 });
+window.addEventListener('pageshow',salaWakeCheck);
+window.addEventListener('focus',salaWakeCheck);
+window.addEventListener('pagehide',function(){salaSave();});
 
 /* ---------- Pestaña Más ---------- */
 function masHtml(){
@@ -2607,21 +3129,33 @@ document.addEventListener('click',function(e){
   else if(act==='conv-mode'){
     var mode2=t.getAttribute('data-mode');
     if(mode2!==convMode){
-      if(mode2==='sala')convEnd();
-      convMode=mode2;
+      if(mode2==='sala'){convEnd();convMode=mode2;salaWakeCheck();}
+      else{convMode=mode2;salaReleaseWake();}
       render();window.scrollTo(0,0);
     }
   }
   else if(act==='sala-lang'){
     sala.lang=t.getAttribute('data-lang')==='ko'?'ko':'es';
     storeSet('coreano-sala-idioma',sala.lang);
+    salaSave();
     salaPresence();
     salaRender();
   }
   else if(act==='sala-voice'){
     sala.voiceOn=!sala.voiceOn;
     storeSet('coreano-sala-voz',sala.voiceOn);
-    if(!sala.voiceOn)pararVoz();
+    if(!sala.voiceOn){
+      pararVoz();
+      if(sala.speakTimer){clearTimeout(sala.speakTimer);sala.speakTimer=null;}
+      sala.speakQueue=[];
+    }
+    salaRender();
+  }
+  else if(act==='sala-wake'){
+    sala.wakeOn=!sala.wakeOn;
+    storeSet('coreano-sala-pantalla',sala.wakeOn);
+    if(sala.wakeOn){sala.wakeStatus='';salaRequestWake();}
+    else salaReleaseWake();
     salaRender();
   }
   else if(act==='sala-create')salaCreate();
@@ -2630,13 +3164,18 @@ document.addEventListener('click',function(e){
   else if(act==='sala-share')salaShare();
   else if(act==='sala-copy-link')salaCopy(salaLink(),'enlace');
   else if(act==='sala-copy-code')salaCopy(sala.code,'codigo');
-  else if(act==='sala-retry'){
-    sala.attempts=0;
-    if(sala.reconnectTimer){clearTimeout(sala.reconnectTimer);sala.reconnectTimer=null;}
-    if(sala.ws){var oldWs=sala.ws;sala.ws=null;try{oldWs.close();}catch(e){}}
-    salaOpenSocket();
+  else if(act==='sala-retry')salaForceReconnect();
+  else if(act==='sala-clear'){
+    var pendingClear=salaPendingCount();
+    if(pendingClear>0&&!sala.clearWarned){
+      sala.clearWarned=true;
+      sala.error='Tienes '+pendingClear+' mensaje(s) sin confirmar. Si borras ahora, dejarán de reenviarse y puede que no lleguen. Toca «Borrar mensajes» otra vez para borrar igualmente.';
+      salaRender();
+    }else{
+      sala.messages=[];sala.clearWarned=false;sala.error='';
+      salaSave();salaRender();
+    }
   }
-  else if(act==='sala-clear'){sala.messages=[];salaRender();}
   else if(act==='sala-send')salaSend(sala.input,true);
   else if(act==='sala-mic')salaDictate();
   else if(act==='mas-go')goMas(t.getAttribute('data-view'));
@@ -2736,15 +3275,14 @@ document.getElementById('grande-escuchar').addEventListener('click',function(){h
 function pintarOffline(){
   document.getElementById('offline').style.display=navigator.onLine?'none':'block';
   if(conv.active&&navigator.onLine&&!conv.paused&&!conv.handling){conv.notice='';convListen();}
-  if(sala.wantConnected&&navigator.onLine&&sala.status!=='dentro'){
-    sala.attempts=0;
-    if(sala.reconnectTimer){clearTimeout(sala.reconnectTimer);sala.reconnectTimer=null;}
-    if(!sala.ws)salaOpenSocket();
-  }
+  if(sala.wantConnected&&navigator.onLine)salaWakeCheck();
   salaRender();
 }
 window.addEventListener('online',pintarOffline);
 window.addEventListener('offline',pintarOffline);
+/* Sala guardada de antes de dormirse/cerrarse: volver a ella y
+   reconectar solo, sin tocar nada. */
+salaResumeSaved();
 pintarOffline();
 /* Instalación: botón siempre visible. Si Chrome ofrece la instalación
    (beforeinstallprompt), el botón abre esa ventana; si no, enseña los

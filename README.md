@@ -26,12 +26,20 @@ con tarjetas y la gramática jugando.
   su idioma y entra.
   Cada uno habla o escribe en su idioma y al otro le llega
   traducido y leído en voz alta. Necesita internet en los dos
-  móviles y que los dos estén dentro a la vez: los mensajes van
-  cifrados con el código (AES-GCM) por un servicio público
-  gratuito (MQTT) que no puede leerlos ni los guarda. El código
-  es secreto: quien lo tenga puede entrar y leer la sala, así que
-  no lo publiques ni mandes datos sensibles (para traducir, el
-  texto pasa por MyMemory y, si agota su cuota, por Google).
+  móviles. La sala queda guardada en cada móvil hasta tocar
+  «Salir de la sala»: si la pantalla se apaga o se pierde la
+  cobertura, nadie sale del chat; al despertar se reconecta solo
+  y los mensajes guardados llegan entonces (en pantalla se ve
+  «Recibido» cuando el otro móvil lo confirma). Mientras la sala
+  está abierta, la app intenta mantener la pantalla encendida
+  (interruptor en la sala; gasta más batería). Los mensajes van
+  cifrados con el código (AES-GCM) por servicios públicos
+  gratuitos (MQTT) que no pueden leerlos. El código es secreto:
+  quien lo tenga puede entrar y leer la sala, así que no lo
+  publiques ni mandes datos sensibles (para traducir, el texto
+  pasa por MyMemory y, si agota su cuota, por Google). Los dos
+  móviles deben tener esta versión: tras actualizar en GitHub,
+  cada uno debe abrir la app una vez con internet.
 - **Traductor y conversación**: traducen por MyMemory, un servicio
   gratuito sin clave con cuota diaria por conexión; si se agota,
   la app traduce por Google automáticamente y la conversación
