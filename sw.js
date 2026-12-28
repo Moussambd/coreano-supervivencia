@@ -6,7 +6,7 @@
    cámara llaman a servicios gratuitos por internet (MyMemory, un
    broker MQTT público y el OCR de Tesseract): esas llamadas nunca
    se guardan en la copia. */
-const CACHE = "coreano-2026-12-28-1725-v9";
+const CACHE = "coreano-2026-12-28-1725-v10";
 const FILES = [
   "./",
   "./index.html",
@@ -76,5 +76,27 @@ self.addEventListener("fetch", (event) => {
         .catch(() => hit);
       return hit || refresh;
     }),
+  );
+});
+
+// Al tocar la notificación de mensaje nuevo, abrir la app en la sala
+// (o traerla al frente si ya estaba abierta).
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target =
+    (event.notification.data && event.notification.data.url) ||
+    "./?tab=conversacion";
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((clients) => {
+        for (const client of clients) {
+          if ("focus" in client) {
+            if ("navigate" in client) client.navigate(target).catch(() => {});
+            return client.focus();
+          }
+        }
+        return self.clients.openWindow(target);
+      }),
   );
 });

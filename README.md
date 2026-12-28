@@ -25,9 +25,12 @@ con tarjetas y la gramática jugando.
   escanearlo con la cámara); el otro lo abre en su móvil, elige
   su idioma y entra.
   Cada uno habla o escribe en su idioma y al otro le llega
-  traducido. Al llegar un mensaje suena un aviso fuerte (timbre
-  de tres notas y vibración larga; se puede probar y apagar con
-  su interruptor en la sala). No se lee solo: para escucharlo se
+  traducido. Al llegar un mensaje suena un fragmento de «Voz sin
+  rostro» (de Moussa) con vibración larga y, si diste permiso, sale
+  la notificación del móvil en la barra de notificaciones (en la
+  sala: «Probar sonido» para comprobarlo todo y «Activar
+  notificación en el móvil» si aún no diste permiso; la canción
+  suena por el volumen multimedia). No se lee solo: para escucharlo se
   toca «Escuchar» en el mensaje (la lectura automática viene
   apagada y solo se activa con su interruptor en la sala).
   Necesita internet en los dos
