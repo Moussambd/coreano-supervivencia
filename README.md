@@ -55,6 +55,15 @@ con tarjetas y la gramática jugando.
   cada uno debe abrir la app una vez con internet, aceptar las
   notificaciones y tocar «Probar con pantalla apagada» para
   comprobar que suena con la pantalla apagada.
+- **Traducir interfaz y borrar historial del chat**: en Traductor
+  y en Conversación, el botón «Traducir interfaz · 한국어» pone la
+  pantalla en coreano para la otra persona (y de vuelta en
+  español; elegir «한국어» como mi idioma en la sala también la
+  pone en coreano). La pestaña «Borrar historial del chat» borra,
+  con conteos y confirmación, los mensajes de la sala y/o de la
+  conversación solo en ese móvil (la sala sigue abierta con el
+  mismo código y el otro móvil conserva su copia), y si se marca,
+  también esas frases o todo el Historial del Traductor.
 - **Traductor y conversación**: traducen por MyMemory, un servicio
   gratuito sin clave con cuota diaria por conexión; si se agota,
   la app traduce por Google automáticamente y la conversación
