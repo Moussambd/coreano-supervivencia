@@ -53,7 +53,9 @@ con tarjetas y la gramática jugando.
   publiques ni mandes datos sensibles (para traducir, el texto
   pasa por MyMemory y, si agota su cuota, por Google). Los dos
   móviles deben tener esta versión: tras actualizar en GitHub,
-  cada uno debe abrir la app una vez con internet.
+  cada uno debe abrir la app una vez con internet, aceptar las
+  notificaciones y tocar «Probar con pantalla apagada» para
+  comprobar que suena con la pantalla apagada.
 - **Traductor y conversación**: traducen por MyMemory, un servicio
   gratuito sin clave con cuota diaria por conexión; si se agota,
   la app traduce por Google automáticamente y la conversación

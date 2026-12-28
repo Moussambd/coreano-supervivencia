@@ -6,7 +6,7 @@
    cámara llaman a servicios gratuitos por internet (MyMemory, un
    broker MQTT público y el OCR de Tesseract): esas llamadas nunca
    se guardan en la copia. */
-const CACHE = "coreano-2026-12-28-1725-v11";
+const CACHE = "coreano-2026-12-28-1725-v12";
 const FILES = [
   "./",
   "./index.html",
@@ -113,6 +113,18 @@ self.addEventListener("push", (event) => {
         const looking = clients.some(
           (client) => client.visibilityState === "visible",
         );
+        // App abierta pero quizá desconectada de la sala: avisar a
+        // la página para que reconecte y suene la canción. Sin
+        // esto, la notificación iba en silencio por estar la app
+        // visible y, si el mensaje aún no había llegado por la
+        // sala, no sonaba absolutamente nada.
+        if (looking && !expiring) {
+          for (const client of clients) {
+            if (client.visibilityState === "visible") {
+              client.postMessage({ type: "sala-push-received" });
+            }
+          }
+        }
         return self.registration.showNotification(title, {
           body,
           icon: "icon-192.png",
