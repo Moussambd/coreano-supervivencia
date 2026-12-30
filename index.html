@@ -1029,6 +1029,7 @@ function convEnd(){
    Traduce MyMemory/Google (con caché y catálogo, como el resto de
    la app). Al recibir NO se lee solo: «Escuchar» en cada mensaje,
    o el interruptor de lectura automática si él lo activa. */
+var SALA_BLOQUEADA='0c05f3bced83460e996418867c8ea072';
 var SALA_BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
 var SALA_ALPHABET='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 var SALA_STORE_KEY='coreano-sala-activa-v1';
@@ -1145,6 +1146,12 @@ function salaRestoreSaved(saved){
   if(!saved||typeof saved!=='object')return false;
   var code=salaCleanCode(saved.code||'');
   if(code.length<12)return false;
+  if(salaHash(code,7)+salaHash(code,13)===SALA_BLOQUEADA){
+    salaClearSaved();
+    sala.notice='Esta sala está cerrada. Crea una sala nueva.';
+    tab='conversacion';convMode='sala';
+    return false;
+  }
   sala.code=code;sala.joinCode=code;sala.invited=false;sala.restored=true;
   sala.lang=saved.lang==='ko'?'ko':'es';
   if(saved.baseClientId&&typeof saved.baseClientId==='string'){
@@ -2296,7 +2303,17 @@ function salaWakeCheck(){
   sala.lastWakeCheckAt=now;
   salaRender();
 }
+var SALA_BLOQUEADA='0c05f3bced83460e996418867c8ea072';
 function salaConnect(code,keepState){
+  if(salaHash(code,7)+salaHash(code,13)===SALA_BLOQUEADA){
+    sala.wantConnected=false;sala.code='';sala.joinCode='';
+    sala.messages=[];sala.seen={};sala.input='';
+    sala.peerPushTopic='';sala.status='fuera';
+    sala.error='';sala.notice='Esta sala está cerrada. Crea una sala nueva.';
+    salaClearSaved();
+    try{if(window.history&&history.replaceState)history.replaceState(null,'',location.pathname);}catch(e){}
+    salaRender();return;
+  }
   if(!salaCryptoOk()){
     sala.status='error';
     sala.error='Este navegador no permite cifrar la sala, y sin cifrado no se abre. Abre la app desde su enlace https (o instalada) y vuelve a intentarlo.';
