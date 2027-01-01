@@ -209,6 +209,8 @@ input.texto-input:focus{border-color:var(--accent)}
 .qr-sala{display:block;width:264px;max-width:100%;height:auto;margin:12px auto 0;border-radius:12px;background:#fff;image-rendering:pixelated}
 .seg button{white-space:nowrap;font-size:15px}
 .sala-composer .btn-rojo,.sala-composer .btn-grande{white-space:nowrap;font-size:17px}
+.seg.tres{grid-template-columns:1fr 1fr 1fr}
+.seg.tres button{padding:10px 4px;font-size:14px}
 </style></head><body>
 <main>
 <p id="offline" role="status">Sin conexión: las frases, las tarjetas especiales, tus favoritas, estudiar y la gramática siguen funcionando en tu móvil. El traductor libre, la conversación, la sala entre dos móviles y la cámara necesitan internet.</p>
@@ -301,19 +303,37 @@ function addHistory(direction,source,result,romanization){
    sala sigue abierta con el mismo código y el otro móvil conserva
    su copia; los id ya vistos se quedan para que lo borrado no
    reaparezca al reconectar. */
-var uiLang=storeGet('coreano-ui-lang-v1','es')==='ko'?'ko':'es';
-function ui(es,ko){return uiLang==='ko'?ko:es;}
-function uiYesNo(v){return v?ui('sí','예'):ui('no','아니요');}
+var uiLang=['es','ko','en'].indexOf(storeGet('coreano-ui-lang-v1','es'))>=0?storeGet('coreano-ui-lang-v1','es'):'es';
+function ui(es,ko,en){return uiLang==='ko'?ko:(uiLang==='en'?(en||es):es);}
+function uiYesNo(v){return v?ui('sí','예','yes'):ui('no','아니요','no');}
+/* Inglés añadido el 1-01-2027 a petición de Moussa: tercer idioma
+   en el Traductor y en Conversación (este móvil y dos móviles). */
+function langOk(l){return l==='es'||l==='ko'||l==='en';}
+function speechLang(l){return l==='ko'?'ko-KR':(l==='en'?'en-US':'es-ES');}
+function langLabel(l){
+  if(l==='ko')return ui('한국어 Coreano','한국어','한국어 Korean');
+  if(l==='en')return ui('English Inglés','영어','English');
+  return ui('Español','스페인어','Spanish');
+}
+function langShort(l){return l==='ko'?'한국어':(l==='en'?'English':'Español');}
+function defaultOther(l){return l==='es'?'ko':'es';}
+function langSegHtml(act,current,label){
+  return '<div class="seg tres" style="margin-top:8px" role="group" aria-label="'+esc(label)+'">'
+    +['es','ko','en'].map(function(l){
+      return '<button type="button" data-act="'+act+'" data-lang="'+l+'" class="'+(current===l?'on':'')+'" aria-pressed="'+(current===l)+'">'+langShort(l)+'</button>';
+    }).join('')+'</div>';
+}
 var chatHistoryOpen=false,chatDeleteDone=false;
 var chatDeleteSala=true,chatDeleteConv=true;
 var chatDeleteAlsoTranslator=true,chatDeleteAllTranslator=false;
 function chatToolsHtml(){
-  var html='<div class="fila">'
-    +'<button type="button" class="pill principal" data-act="ui-lang" aria-pressed="'+(uiLang==='ko')+'" aria-label="Traducir interfaz / 화면 언어 바꾸기">'+icon('languages',18)+' '+(uiLang==='ko'?'화면 번역 · Español':'Traducir interfaz · 한국어')+'</button>'
-    +'<button type="button" class="pill" style="color:var(--red);font-weight:800" data-act="chat-history-open" aria-expanded="'+chatHistoryOpen+'" aria-label="Borrar historial del chat / 채팅 기록 삭제">'+icon('trash-2',18)+' '+ui('Borrar historial del chat','채팅 기록 삭제')+'</button>'
+  var html='<p style="margin:12px 0 0;font-weight:800">'+ui('Idioma de la pantalla','화면 언어','Screen language')+'</p>'
+    +langSegHtml('ui-lang',uiLang,ui('Idioma de la pantalla','화면 언어','Screen language'))
+    +'<div class="fila">'
+    +'<button type="button" class="pill" style="color:var(--red);font-weight:800" data-act="chat-history-open" aria-expanded="'+chatHistoryOpen+'" aria-label="Borrar historial del chat / 채팅 기록 삭제">'+icon('trash-2',18)+' '+ui('Borrar historial del chat','채팅 기록 삭제','Delete chat history')+'</button>'
     +'</div>';
   if(chatDeleteDone&&!chatHistoryOpen){
-    html+='<p class="aviso" role="status" style="color:var(--green)">'+ui('Historial borrado.','기록을 삭제했어요.')+'</p>';
+    html+='<p class="aviso" role="status" style="color:var(--green)">'+ui('Historial borrado.','기록을 삭제했어요.','History deleted.')+'</p>';
   }
   if(chatHistoryOpen)html+=chatHistoryPanelHtml();
   return html;
@@ -329,7 +349,7 @@ function chatHistoryPanelHtml(){
   var pending=(typeof salaPendingCount==='function')?salaPendingCount():0;
   var nada=!((chatDeleteSala&&salaN>0)||(chatDeleteConv&&convN>0)||(chatDeleteAllTranslator&&historial.length>0));
   return '<section class="card" style="margin-top:12px" aria-label="'+ui('Pestaña de borrado del historial del chat','채팅 기록 삭제')+'">'
-    +'<h2>'+ui('Borrar historial del chat','채팅 기록 삭제')+'</h2>'
+    +'<h2>'+ui('Borrar historial del chat','채팅 기록 삭제','Delete chat history')+'</h2>'
     +'<p class="sub">'+ui('Se borra solo en este móvil: la sala sigue abierta con el mismo código y el otro móvil conserva su copia. No se puede deshacer.','이 휴대폰에서만 삭제돼요. 방은 같은 코드로 계속 열려 있고 상대 휴대폰의 기록은 그대로 남아요. 되돌릴 수 없어요.')+'</p>'
     +(pending>0&&chatDeleteSala?'<p class="aviso rojo" role="alert">'+ui('Tienes '+pending+' mensaje(s) sin confirmar. Si borras ahora, dejarán de reenviarse y puede que no lleguen. Toca «Sí, borrar» otra vez para borrar igualmente.','아직 확인되지 않은 메시지가 '+pending+'개 있어요. 지금 삭제하면 다시 보내지 않아서 도착하지 않을 수 있어요. 그래도 삭제하려면 «네, 삭제»를 한 번 더 누르세요.')+'</p>':'')
     +chatCheckHtml('sala',chatDeleteSala,ui('Chat entre dos móviles ('+salaN+' mensajes en este móvil)','두 휴대폰 채팅 (이 휴대폰에 '+salaN+'개)'))
@@ -337,8 +357,8 @@ function chatHistoryPanelHtml(){
     +chatCheckHtml('also',chatDeleteAlsoTranslator,ui('Borrar también esas frases del Historial del Traductor','번역기 기록에서도 같은 문장 삭제'))
     +chatCheckHtml('all',chatDeleteAllTranslator,ui('Borrar todo el Historial del Traductor ('+historial.length+')','번역기 기록 전체 삭제 ('+historial.length+')'))
     +'<div class="dos">'
-    +'<button type="button" class="btn-rojo" data-act="chat-history-delete" '+(nada?'disabled':'')+' aria-label="'+ui('Sí, borrar el historial del chat','네, 채팅 기록 삭제')+'">'+icon('trash-2',20)+' '+ui('Sí, borrar','네, 삭제')+'</button>'
-    +'<button type="button" class="btn-suave" data-act="chat-history-cancel" aria-label="'+ui('Cancelar el borrado','삭제 취소')+'">'+ui('Cancelar','취소')+'</button>'
+    +'<button type="button" class="btn-rojo" data-act="chat-history-delete" '+(nada?'disabled':'')+' aria-label="'+ui('Sí, borrar el historial del chat','네, 채팅 기록 삭제')+'">'+icon('trash-2',20)+' '+ui('Sí, borrar','네, 삭제','Yes, delete')+'</button>'
+    +'<button type="button" class="btn-suave" data-act="chat-history-cancel" aria-label="'+ui('Cancelar el borrado','삭제 취소')+'">'+ui('Cancelar','취소','Cancel')+'</button>'
     +'</div></section>';
 }
 
@@ -598,9 +618,13 @@ function hasHangul(t){return /[가-힣]/.test(t||'');}
    pierde un «dos», su resultado se descarta y se prueba el otro. */
 var trCache=storeGet('coreano-traducciones-v2',{});
 function cacheKey(t){return norm(t);}
-function instantTranslation(text){
+function instantTranslation(text,from,to){
+  var cached=trCache[from+'|'+to+'|'+cacheKey(text)];
+  if(cached&&cached.from===from)return cached;
   var key=cacheKey(text);
-  if(trCache[key])return trCache[key];
+  /* Caché antigua (solo español↔coreano): vale si el sentido cuadra. */
+  if(trCache[key]&&trCache[key].from===from&&((from==='es'&&to==='ko')||(from==='ko'&&to==='es')))return trCache[key];
+  if(!((from==='es'&&to==='ko')||(from==='ko'&&to==='es')))return null;
   var hangul=hasHangul(text);
   var tokens=key.split(' ').filter(Boolean);
   for(var i=0;i<allPhrases.length;i++){
@@ -619,20 +643,26 @@ function instantTranslation(text){
   return null;
 }
 function rememberTranslation(text,value){
-  trCache[cacheKey(text)]=value;
+  trCache[value.from+'|'+(value.to||defaultOther(value.from))+'|'+cacheKey(text)]=value;
   var keys=Object.keys(trCache);
   if(keys.length>300){keys.slice(0,keys.length-300).forEach(function(k){delete trCache[k];});}
   storeSet('coreano-traducciones-v2',trCache);
 }
 var KO_QTY=/(하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열|한|두|세|네|일|이|삼|사|오|육|칠|팔|구|십)\s*(개|잔|명|병|장|번|시간|달|주|년|월|분|마리|권|대|그릇|인분)|하나|둘|셋|넷|\d/;
 var ES_QTY=/\b(uno|una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|\d+)\b/i;
-function numberOk(out,source,from){
+var EN_QTY=/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)\b/i;
+function numberOk(out,source,from,to){
   if(from==='ko'){
-    if(/(있어요|있나요|있습니까|주세요|줄 수 있어요)/.test(source)&&!KO_QTY.test(source)&&/\b(un|una|uno)\b/i.test(out))return false;
-    if(KO_QTY.test(source)&&!ES_QTY.test(out))return false;
+    if(/(있어요|있나요|있습니까|주세요|줄 수 있어요)/.test(source)&&!KO_QTY.test(source)){
+      if(to==='es'&&/\b(un|una|uno)\b/i.test(out))return false;
+      if(to==='en'&&/\b(a|an|one)\b/i.test(out))return false;
+    }
+    if(KO_QTY.test(source)&&!(to==='en'?EN_QTY:ES_QTY).test(out))return false;
     return true;
   }
-  if(/\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|\d+)\b/i.test(source)&&!KO_QTY.test(out))return false;
+  if(to==='ko'&&/\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)\b/i.test(source)&&!KO_QTY.test(out))return false;
+  if(from==='es'&&to==='en'&&/\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|\d+)\b/i.test(source)&&!EN_QTY.test(out))return false;
+  if(from==='en'&&to==='es'&&EN_QTY.test(source)&&!ES_QTY.test(out))return false;
   return true;
 }
 function closestPhrase(text,from){
@@ -671,7 +701,7 @@ function translationOk(out,text,from,to){
   return typeof out==='string'&&!!out.trim()
     &&out.trim().toLowerCase()!==text.trim().toLowerCase()
     &&(to==='ko'?hasHangul(out):!hasHangul(out))
-    &&numberOk(out.trim(),text,from);
+    &&numberOk(out.trim(),text,from,to);
 }
 /* Cada vía devuelve {translation,provider}, {quota:true} si MyMemory
    agotó su cuota, o null si falló: la cadena prueba la siguiente. */
@@ -700,18 +730,18 @@ function viaGoogle(text,from,to){
 }
 /* Devuelve una promesa: {translation,romanization,provider} o lanza
    un Error con el motivo en español, listo para enseñar. */
-function translateText(text,from){
-  var instant=instantTranslation(text.trim());
+function translateText(text,from,toOpt){
+  var to=langOk(toOpt)&&toOpt!==from?toOpt:defaultOther(from);
+  var instant=instantTranslation(text.trim(),from,to);
   if(instant&&instant.from===from){
     return Promise.resolve({translation:instant.translation,romanization:instant.romanization||'',provider:''});
   }
   if(!navigator.onLine){
     return Promise.reject(new Error('Estás sin conexión: la traducción libre necesita internet.'));
   }
-  var to=from==='es'?'ko':'es';
   function finish(r){
-    var romanization=from==='es'?romanizeHangul(r.translation):'';
-    rememberTranslation(text,{from:from,translation:r.translation,romanization:romanization});
+    var romanization=to==='ko'?romanizeHangul(r.translation):'';
+    rememberTranslation(text,{from:from,to:to,translation:r.translation,romanization:romanization});
     return{translation:r.translation,romanization:romanization,provider:r.provider};
   }
   function fail(quota){
@@ -740,20 +770,42 @@ function translateText(text,from){
 }
 
 /* ---------- Pestaña Traductor ---------- */
-var tr={dir:'es-ko',input:'',result:null,error:'',suggestion:null,busy:false,dictError:'',dictListening:false,inputError:''};
+var trSaved=storeGet('coreano-tr-idiomas',{from:'es',to:'ko'});
+var tr={from:langOk(trSaved.from)?trSaved.from:'es',to:langOk(trSaved.to)?trSaved.to:'ko',
+  input:'',result:null,error:'',suggestion:null,busy:false,dictError:'',dictListening:false,inputError:''};
+if(tr.from===tr.to)tr.to=defaultOther(tr.from);
+function trSaveLangs(){storeSet('coreano-tr-idiomas',{from:tr.from,to:tr.to});}
+function historyCardHtml(h){
+  var parts=String(h.direction||'es-ko').split('-');
+  var from=langOk(parts[0])?parts[0]:'es',to=langOk(parts[1])?parts[1]:defaultOther(from);
+  if((from==='es'&&to==='ko')||(from==='ko'&&to==='es')){
+    return cardHtml(from==='es'?{es:h.source,ko:h.result,rom:h.romanization}
+      :{es:h.result,ko:h.source,rom:romanizeHangul(h.source)});
+  }
+  return '<article class="frase"><p class="es">'+esc(langLabel(from))+': '+esc(h.source)+'</p>'
+    +'<p class="ko" lang="'+to+'">'+esc(h.result)+'</p>'
+    +(h.romanization?'<p class="rom">'+esc(h.romanization)+'</p>':'')
+    +'<div class="fila"><button type="button" class="pill principal" data-act="speak-lang" data-text="'+esc(h.result)+'" data-lang="'+speechLang(to)+'" aria-label="'+ui('Escuchar la traducción','번역 듣기','Listen to the translation')+'">'+icon('volume-2',18)+' '+ui('Escuchar','듣기','Listen')+'</button>'
+    +'<button type="button" class="pill" data-act="copy" data-ko="'+esc(h.result)+'" aria-label="'+ui('Copiar la traducción','번역 복사','Copy the translation')+'">'+icon('copy',18)+' <span>'+ui('Copiar','복사','Copy')+'</span></button></div></article>';
+}
 function traductorHtml(){
-  var esKo=tr.dir==='es-ko';
-  var html='<h1>'+ui('Traductor','번역기')+'</h1>'+chatToolsHtml()
-    +'<p class="sub">'+ui('Escribe o dicta lo que quieras decir, en los dos sentidos. Con internet traduce por MyMemory (gratuito) y, si agota su cuota, por Google; las frases de la app responden al instante y sin conexión.','말하고 싶은 것을 쓰거나 말하세요. 양방향으로 번역해요. 인터넷이 있으면 무료 번역으로 번역하고, 앱 문장은 연결 없이 바로 나와요.')+'</p>'
-    +'<div class="dir-fila"><span class="dir-pill'+(esKo?' on':'')+'">'+ui('Español','스페인어')+'</span>'
-    +'<button type="button" class="btn-circular" data-act="tr-swap" aria-label="'+ui('Intercambiar idiomas','언어 바꾸기')+'">'+icon('arrow-left-right',22)+'</button>'
-    +'<span class="dir-pill'+(!esKo?' on':'')+'">'+ui('한국어 Coreano','한국어')+'</span></div>'
-    +'<label style="display:block;margin-top:16px"><span class="sr-only">'+(esKo?ui('Texto en español para traducir','번역할 스페인어'):ui('Texto en coreano para traducir','번역할 한국어'))+'</span>'
-    +'<textarea id="tr-input" rows="3" maxlength="600" placeholder="'+(esKo?ui('Escribe en español… ej.: ¿Dónde puedo cargar la tarjeta del metro?','스페인어로 쓰세요… 예: ¿Dónde puedo cargar la tarjeta del metro?'):ui('Escribe o pega coreano… ej.: 이거 얼마예요?','한국어로 쓰거나 붙여넣으세요… 예: 이거 얼마예요?'))+'"'+(!esKo?' class="ko"':'')+'>'+esc(tr.input)+'</textarea></label>'
+  var from=tr.from,to=tr.to;
+  var placeholders={es:ui('Escribe en español… ej.: ¿Dónde puedo cargar la tarjeta del metro?','스페인어로 쓰세요…','Write in Spanish…'),
+    ko:ui('Escribe o pega coreano… ej.: 이거 얼마예요?','한국어로 쓰거나 붙여넣으세요… 예: 이거 얼마예요?','Write or paste Korean… e.g. 이거 얼마예요?'),
+    en:ui('Write in English… e.g. Where can I top up my metro card?','영어로 쓰세요…','Write in English… e.g. Where can I top up my metro card?')};
+  var html='<h1>'+ui('Traductor','번역기','Translator')+'</h1>'+chatToolsHtml()
+    +'<p class="sub">'+ui('Escribe o dicta lo que quieras decir y elige los dos idiomas: español, coreano o inglés. Con internet traduce por MyMemory (gratuito) y, si agota su cuota, por Google; las frases de la app responden al instante y sin conexión.','말하고 싶은 것을 쓰거나 말하고 두 언어를 고르세요: 스페인어, 한국어, 영어. 인터넷이 있으면 무료 번역으로 번역하고, 앱 문장은 연결 없이 바로 나와요.','Write or dictate what you want to say and choose the two languages: Spanish, Korean or English. With internet it translates for free; the app phrases answer instantly, even offline.')+'</p>'
+    +'<p style="margin:16px 0 0;font-weight:800">'+ui('De','에서','From')+'</p>'
+    +langSegHtml('tr-from',from,ui('Idioma de origen','원래 언어','Source language'))
+    +'<div class="dir-fila"><button type="button" class="btn-circular" data-act="tr-swap" aria-label="'+ui('Intercambiar idiomas','언어 바꾸기','Swap languages')+'">'+icon('arrow-left-right',22)+'</button></div>'
+    +'<p style="margin:8px 0 0;font-weight:800">'+ui('A','으로','To')+'</p>'
+    +langSegHtml('tr-to',to,ui('Idioma de destino','번역할 언어','Target language'))
+    +'<label style="display:block;margin-top:16px"><span class="sr-only">'+ui('Texto para traducir','번역할 글','Text to translate')+'</span>'
+    +'<textarea id="tr-input" rows="3" maxlength="600" placeholder="'+esc(placeholders[from])+'"'+(from==='ko'?' class="ko"':'')+'>'+esc(tr.input)+'</textarea></label>'
     +'<div style="display:flex;justify-content:space-between;margin-top:4px"><span>'+(tr.inputError?'<span class="error-txt">'+esc(tr.inputError)+'</span>':'')+'</span><span class="sub" style="margin:0" id="tr-count">'+tr.input.length+'/600</span></div>'
     +'<div class="dos">'
-    +'<button type="button" class="btn-rojo'+(tr.dictListening?' listening':'')+'" data-act="tr-dictar" aria-label="'+(tr.dictListening?ui('Parar el micrófono','마이크 멈추기'):(esKo?ui('Dictar en español','스페인어로 말하기'):ui('Dictar en coreano','한국어로 말하기')))+'">'+icon('mic',22)+' '+(tr.dictListening?ui('Escuchando… toca para parar','듣는 중… 눌러서 멈추기'):ui('Dictar','말하기'))+'</button>'
-    +'<button type="button" class="btn-grande" data-act="tr-traducir" '+(tr.busy?'disabled':'')+' aria-label="'+ui('Traducir el texto','번역하기')+'">'+icon('languages',22)+' '+(tr.busy?ui('Traduciendo…','번역 중…'):ui('Traducir','번역하기'))+'</button>'
+    +'<button type="button" class="btn-rojo'+(tr.dictListening?' listening':'')+'" data-act="tr-dictar" aria-label="'+(tr.dictListening?ui('Parar el micrófono','마이크 멈추기','Stop the microphone'):ui('Dictar','말하기','Dictate'))+'">'+icon('mic',22)+' '+(tr.dictListening?ui('Escuchando… toca para parar','듣는 중… 눌러서 멈추기','Listening… tap to stop'):ui('Dictar','말하기','Dictate'))+'</button>'
+    +'<button type="button" class="btn-grande" data-act="tr-traducir" '+(tr.busy?'disabled':'')+' aria-label="'+ui('Traducir el texto','번역하기','Translate the text')+'">'+icon('languages',22)+' '+(tr.busy?ui('Traduciendo…','번역 중…','Translating…'):ui('Traducir','번역하기','Translate'))+'</button>'
     +'</div>'
     +(tr.dictError?'<p class="aviso rojo" role="alert">'+esc(tr.dictError)+'</p>':'')
     +(tr.error?'<p class="aviso rojo" role="alert">'+esc(tr.error)+'</p>':'');
@@ -762,49 +814,41 @@ function traductorHtml(){
   }
   if(tr.result){
     var r=tr.result;
-    var card=r.dir==='es-ko'
-      ?{es:r.source,ko:r.translation,rom:r.romanization}
-      :{es:r.translation,ko:r.source,rom:romanizeHangul(r.source)};
-    html+='<section class="card resultado" aria-label="'+ui('Resultado de la traducción','번역 결과')+'">'
-      +'<p class="etiqueta">'+(r.dir==='es-ko'?ui('En coreano se dice:','한국어로:'):ui('En español significa:','스페인어로:'))+'</p>'
-      +'<p class="grande-txt'+(r.dir==='es-ko'?' ko':'')+'"'+(r.dir==='es-ko'?' lang="ko"':'')+'>'+esc(r.translation)+'</p>'
+    var koCard=(r.from==='es'&&r.to==='ko')?{es:r.source,ko:r.translation,rom:r.romanization}
+      :((r.from==='ko'&&r.to==='es')?{es:r.translation,ko:r.source,rom:romanizeHangul(r.source)}:null);
+    html+='<section class="card resultado" aria-label="'+ui('Resultado de la traducción','번역 결과','Translation result')+'">'
+      +'<p class="etiqueta">'+ui('En','한국어로:','In')+' '+esc(langLabel(r.to))+':</p>'
+      +'<p class="grande-txt'+(r.to==='ko'?' ko':'')+'" lang="'+r.to+'">'+esc(r.translation)+'</p>'
       +(r.romanization?'<p class="rom">'+esc(r.romanization)+'</p>':'')
-      +(r.provider?'<p class="prov">'+ui('Traducido con','번역:')+' '+esc(r.provider)+'</p>':'')
+      +(r.provider?'<p class="prov">'+ui('Traducido con','번역:','Translated with')+' '+esc(r.provider)+'</p>':'')
       +'<div class="fila">'
-      +'<button type="button" class="pill principal" data-act="speak-lang" data-text="'+esc(r.translation)+'" data-lang="'+(r.dir==='es-ko'?'ko-KR':'es-ES')+'" aria-label="'+ui('Escuchar la traducción','번역 듣기')+'">'+icon('volume-2',18)+' '+ui('Escuchar','듣기')+'</button>'
-      +(r.dir==='es-ko'?'<button type="button" class="pill" data-act="big" data-ko="'+esc(card.ko)+'" data-es="'+esc(card.es)+'" data-rom="'+esc(card.rom)+'" aria-label="'+ui('Mostrar la traducción en grande','번역 크게 보기')+'">'+icon('maximize-2',18)+' '+ui('En grande','크게 보기')+'</button>':'')
-      +'<button type="button" class="pill" data-act="practice" data-ko="'+esc(card.ko)+'" data-es="'+esc(card.es)+'" data-rom="'+esc(card.rom)+'" aria-label="'+ui('Practicar mi pronunciación','발음 연습')+'">'+icon('mic',18)+' '+ui('Pronunciar','발음')+'</button>'
-      +'<button type="button" class="pill" data-act="copy" data-ko="'+esc(r.translation)+'" aria-label="'+ui('Copiar la traducción','번역 복사')+'">'+icon('copy',18)+' <span>'+ui('Copiar','복사')+'</span></button>'
-      +'<button type="button" class="pill'+(isFav(card.ko)?' fav-on':'')+'" data-act="fav" data-ko="'+esc(card.ko)+'" data-es="'+esc(card.es)+'" data-rom="'+esc(card.rom)+'" aria-pressed="'+isFav(card.ko)+'" aria-label="'+ui('Guardar esta traducción en favoritos','즐겨찾기에 저장')+'">'+icon('star',18,isFav(card.ko))+' '+ui('Favorita','즐겨찾기')+'</button>'
+      +'<button type="button" class="pill principal" data-act="speak-lang" data-text="'+esc(r.translation)+'" data-lang="'+speechLang(r.to)+'" aria-label="'+ui('Escuchar la traducción','번역 듣기','Listen to the translation')+'">'+icon('volume-2',18)+' '+ui('Escuchar','듣기','Listen')+'</button>'
+      +(koCard&&r.to==='ko'?'<button type="button" class="pill" data-act="big" data-ko="'+esc(koCard.ko)+'" data-es="'+esc(koCard.es)+'" data-rom="'+esc(koCard.rom)+'" aria-label="'+ui('Mostrar la traducción en grande','번역 크게 보기','Show the translation big')+'">'+icon('maximize-2',18)+' '+ui('En grande','크게 보기','Show big')+'</button>':'')
+      +(koCard?'<button type="button" class="pill" data-act="practice" data-ko="'+esc(koCard.ko)+'" data-es="'+esc(koCard.es)+'" data-rom="'+esc(koCard.rom)+'" aria-label="'+ui('Practicar mi pronunciación','발음 연습','Practice my pronunciation')+'">'+icon('mic',18)+' '+ui('Pronunciar','발음','Pronounce')+'</button>':'')
+      +'<button type="button" class="pill" data-act="copy" data-ko="'+esc(r.translation)+'" aria-label="'+ui('Copiar la traducción','번역 복사','Copy the translation')+'">'+icon('copy',18)+' <span>'+ui('Copiar','복사','Copy')+'</span></button>'
+      +(koCard?'<button type="button" class="pill'+(isFav(koCard.ko)?' fav-on':'')+'" data-act="fav" data-ko="'+esc(koCard.ko)+'" data-es="'+esc(koCard.es)+'" data-rom="'+esc(koCard.rom)+'" aria-pressed="'+isFav(koCard.ko)+'" aria-label="'+ui('Guardar esta traducción en favoritos','즐겨찾기에 저장','Save this translation to favourites')+'">'+icon('star',18,isFav(koCard.ko))+' '+ui('Favorita','즐겨찾기','Favourite')+'</button>':'')
       +'</div></section>';
   }
-  {
-    html+='<section class="seccion" aria-label="'+ui('Historial de traducciones','번역 기록')+'"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2>'+ui('Historial','기록')+' ('+historial.length+')</h2>'
-      +'<button type="button" class="volver" style="color:var(--red);font-size:14px" data-act="chat-history-open" aria-label="Borrar historial del chat / 채팅 기록 삭제">'+icon('trash-2',16)+' '+ui('Borrar historial','기록 삭제')+'</button></div>'
-      +(historial.length?'':'<p class="vacio">'+ui('Todavía no hay historial.','아직 기록이 없어요.')+'</p>')
-      +'<div class="lista">'+historial.map(function(h){
-        var c=h.direction==='es-ko'
-          ?{es:h.source,ko:h.result,rom:h.romanization}
-          :{es:h.result,ko:h.source,rom:romanizeHangul(h.source)};
-        return cardHtml(c);
-      }).join('')+'</div></section>';
-  }
+  html+='<section class="seccion" aria-label="'+ui('Historial de traducciones','번역 기록','Translation history')+'"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2>'+ui('Historial','기록','History')+' ('+historial.length+')</h2>'
+    +'<button type="button" class="volver" style="color:var(--red);font-size:14px" data-act="chat-history-open" aria-label="Borrar historial del chat / 채팅 기록 삭제">'+icon('trash-2',16)+' '+ui('Borrar historial','기록 삭제','Delete history')+'</button></div>'
+    +(historial.length?'':'<p class="vacio">'+ui('Todavía no hay historial.','아직 기록이 없어요.','No history yet.')+'</p>')
+    +'<div class="lista">'+historial.map(historyCardHtml).join('')+'</div></section>';
   return html;
 }
 function runTranslate(){
   var text=tr.input.trim();
-  if(!text){tr.inputError='Escribe o dicta algo para traducir.';render();return;}
+  if(!text){tr.inputError=ui('Escribe o dicta algo para traducir.','번역할 것을 쓰거나 말하세요.','Write or dictate something to translate.');render();return;}
   tr.inputError='';tr.busy=true;tr.error='';render();
-  var from=tr.dir==='es-ko'?'es':'ko';
-  translateText(text,from).then(function(out){
+  var from=tr.from,to=tr.to;
+  translateText(text,from,to).then(function(out){
     tr.busy=false;
-    tr.result={source:text,translation:out.translation,romanization:out.romanization,dir:tr.dir,provider:out.provider};
+    tr.result={source:text,translation:out.translation,romanization:out.romanization,from:from,to:to,provider:out.provider};
     tr.error='';tr.suggestion=null;
-    addHistory(tr.dir,text,out.translation,out.romanization);
+    addHistory(from+'-'+to,text,out.translation,out.romanization);
     render();
   }).catch(function(err){
     tr.busy=false;tr.result=null;
-    var closest=closestPhrase(text,from);
+    var closest=((from==='es'&&to==='ko')||(from==='ko'&&to==='es'))?closestPhrase(text,from):null;
     tr.error=(err&&err.message?err.message:'No se pudo traducir ahora mismo.')
       +(closest&&!/parecida/.test(err.message||'')?' Esta es la frase de la app más parecida:':'');
     tr.suggestion=closest;
@@ -821,58 +865,77 @@ function spanishScore(text){
   var hits=words.filter(function(w){return SPANISH_WORDS[w];}).length;
   return hits/words.length;
 }
-var conv={status:'idle',turns:[],interim:'',notice:'',lang:'es',active:false,paused:false,handling:false,rec:null,restartTimer:null,fastFail:0};
-var CONV_LABEL={idle:['Sin iniciar','시작 안 함'],listening:['Escuchando…','듣는 중…'],translating:['Traduciendo…','번역 중…'],speaking:['Hablando…','말하는 중…'],paused:['Pausado','일시 정지'],error:['Algo falló','문제가 생겼어요']};
-function convLabel(status){var pair=CONV_LABEL[status]||CONV_LABEL.idle;return ui(pair[0],pair[1]);}
+var ENGLISH_WORDS={};
+['hello','thanks','thank','please','where','what','want','can','how','much','cost','the','is','are','you','your','this','that','with','without','for','from','here','there','today','tomorrow','good','morning','night','help','sorry','yes','no','water','food','card','metro','taxi','hotel','bill','spicy','i','me','my','we','they','have','need','like','know','speak','english','spanish','korean','seoul','spain','music','song','book','novel'].forEach(function(w){ENGLISH_WORDS[w]=true;});
+function englishScore(text){
+  var words=norm(text).replace(/[^a-z\s]/g,' ').split(/\s+/).filter(Boolean);
+  if(!words.length)return 0;
+  return words.filter(function(w){return ENGLISH_WORDS[w];}).length/words.length;
+}
+var convSaved=storeGet('coreano-conv-idiomas',{mine:'es',other:'ko'});
+var conv={status:'idle',turns:[],interim:'',notice:'',lang:'es',
+  mine:langOk(convSaved.mine)?convSaved.mine:'es',
+  other:langOk(convSaved.other)?convSaved.other:'ko',
+  active:false,paused:false,handling:false,rec:null,restartTimer:null,fastFail:0};
+if(conv.mine===conv.other)conv.other=defaultOther(conv.mine);
+conv.lang=conv.mine;
+function convSaveLangs(){storeSet('coreano-conv-idiomas',{mine:conv.mine,other:conv.other});}
+function convOtherOf(lang){return lang===conv.mine?conv.other:conv.mine;}
+var CONV_LABEL={idle:['Sin iniciar','시작 안 함','Not started'],listening:['Escuchando…','듣는 중…','Listening…'],translating:['Traduciendo…','번역 중…','Translating…'],speaking:['Hablando…','말하는 중…','Speaking…'],paused:['Pausado','일시 정지','Paused'],error:['Algo falló','문제가 생겼어요','Something failed']};
+function convLabel(status){var pair=CONV_LABEL[status]||CONV_LABEL.idle;return ui(pair[0],pair[1],pair[2]);}
 /* Dos modos: «este» = los dos hablando al mismo móvil (un toque);
    «sala» = cada uno en su móvil, con código/enlace para compartir. */
 var convMode='este';
 function convSegHtml(){
-  return '<div class="seg" role="group" aria-label="'+ui('Modo de conversación','대화 방식')+'">'
-    +'<button type="button" data-act="conv-mode" data-mode="este" class="'+(convMode==='este'?'on':'')+'" aria-pressed="'+(convMode==='este')+'">'+icon('mic',18)+' '+ui('En este móvil','이 휴대폰에서')+'</button>'
-    +'<button type="button" data-act="conv-mode" data-mode="sala" class="'+(convMode==='sala'?'on':'')+'" aria-pressed="'+(convMode==='sala')+'">'+icon('smartphone',18)+' '+ui('Entre dos móviles','두 휴대폰으로')+'</button>'
+  return '<div class="seg" role="group" aria-label="'+ui('Modo de conversación','대화 방식','Conversation mode')+'">'
+    +'<button type="button" data-act="conv-mode" data-mode="este" class="'+(convMode==='este'?'on':'')+'" aria-pressed="'+(convMode==='este')+'">'+icon('mic',18)+' '+ui('En este móvil','이 휴대폰에서','On this phone')+'</button>'
+    +'<button type="button" data-act="conv-mode" data-mode="sala" class="'+(convMode==='sala'?'on':'')+'" aria-pressed="'+(convMode==='sala')+'">'+icon('smartphone',18)+' '+ui('Entre dos móviles','두 휴대폰으로','Between two phones')+'</button>'
     +'</div>';
 }
 function conversacionHtml(){
   if(convMode==='sala')return salaHtml();
   var running=conv.status!=='idle'&&conv.status!=='error';
-  var statusTxt=!navigator.onLine&&running?ui('Sin conexión','연결 없음')
-    :conv.status==='listening'?(conv.lang==='es'?ui('Escuchando español…','스페인어 듣는 중…'):ui('Escuchando coreano…','한국어 듣는 중…'))
+  var statusTxt=!navigator.onLine&&running?ui('Sin conexión','연결 없음','Offline')
+    :conv.status==='listening'?ui('Escuchando ','듣는 중: ','Listening in ')+langLabel(conv.lang)+'…'
     :convLabel(conv.status);
-  var html='<h1>'+ui('Conversación','대화')+'</h1>'+convSegHtml()+chatToolsHtml()
-    +'<p class="sub">'+ui('Toca una sola vez: hablas tú en español las veces seguidas que quieras y la app lo dice en coreano. Cuando hable él en coreano, la app lo detecta, cambia sola a escuchar coreano y te lo dice en español; y al revés. Necesita internet y permiso de micrófono. Traduce por MyMemory (gratuito) y, si agota su cuota, por Google.','한 번만 누르세요: 스페인어로 여러 번 말하면 앱이 한국어로 말해 줍니다. 상대가 한국어로 말하면 앱이 알아서 한국어를 듣고 스페인어로 말해 줍니다. 인터넷과 마이크 권한이 필요합니다.')+'</p>'
-    +'<div class="estado-conv" role="status" aria-label="'+ui('Estado de la conversación','대화 상태')+': '+esc(statusTxt)+'">'
+  var html='<h1>'+ui('Conversación','대화','Conversation')+'</h1>'+convSegHtml()+chatToolsHtml()
+    +'<p class="sub">'+ui('Elige tu idioma y el de la otra persona (español, coreano o inglés) y toca una sola vez: hablas las veces seguidas que quieras y la app lo dice en el otro idioma; cuando hable la otra persona, lo detecta y te lo dice en el tuyo. Necesita internet y permiso de micrófono.','내 언어와 상대 언어를 고르세요 (스페인어, 한국어, 영어). 한 번만 누르면 여러 번 말할 수 있고 앱이 다른 언어로 말해 줍니다. 인터넷과 마이크 권한이 필요합니다.','Choose your language and the other person’s (Spanish, Korean or English) and tap once: speak as many times as you like and the app says it in the other language; when the other person speaks, it detects it and says it in yours. Needs internet and microphone permission.')+'</p>'
+    +'<p style="margin:16px 0 0;font-weight:800">'+ui('Mi idioma','내 언어','My language')+'</p>'
+    +langSegHtml('conv-mine',conv.mine,ui('Mi idioma','내 언어','My language'))
+    +'<p style="margin:12px 0 0;font-weight:800">'+ui('El otro idioma','상대 언어','The other language')+'</p>'
+    +langSegHtml('conv-other',conv.other,ui('El otro idioma','상대 언어','The other language'))
+    +'<div class="estado-conv" role="status" aria-label="'+ui('Estado de la conversación','대화 상태','Conversation status')+': '+esc(statusTxt)+'">'
     +'<span class="punto'+(conv.status==='listening'?' escuchando':(conv.status==='speaking'||conv.status==='translating')?' hablando':'')+'"></span>'
     +'<span id="conv-estado">'+esc(statusTxt)+'</span></div>'
     +(conv.notice?'<p class="aviso rojo" role="alert">'+esc(conv.notice)+'</p>':'');
   if(!running){
-    html+='<button type="button" class="btn-rojo" style="padding:20px;font-size:20px" data-act="conv-start" aria-label="'+ui('Iniciar conversación con un solo toque','대화 시작')+'">'+icon('mic',28)+' '+ui('Iniciar conversación','대화 시작')+'</button>';
+    html+='<button type="button" class="btn-rojo" style="padding:20px;font-size:20px;margin-top:16px" data-act="conv-start" aria-label="'+ui('Iniciar conversación con un solo toque','대화 시작','Start conversation with one tap')+'">'+icon('mic',28)+' '+ui('Iniciar conversación','대화 시작','Start conversation')+'</button>';
   }else{
     html+='<div class="dos">'
       +(conv.status==='paused'
-        ?'<button type="button" class="btn-grande" data-act="conv-resume" aria-label="'+ui('Reanudar la conversación','대화 계속하기')+'">'+icon('mic',24)+' '+ui('Reanudar','계속하기')+'</button>'
-        :'<button type="button" class="btn-suave" data-act="conv-pause" aria-label="'+ui('Pausar la conversación','대화 일시 정지')+'">'+ui('Pausar','일시 정지')+'</button>')
-      +'<button type="button" class="btn-rojo" data-act="conv-end" aria-label="'+ui('Terminar la conversación','대화 끝내기')+'">'+ui('Terminar','끝내기')+'</button></div>';
+        ?'<button type="button" class="btn-grande" data-act="conv-resume" aria-label="'+ui('Reanudar la conversación','대화 계속하기','Resume the conversation')+'">'+icon('mic',24)+' '+ui('Reanudar','계속하기','Resume')+'</button>'
+        :'<button type="button" class="btn-suave" data-act="conv-pause" aria-label="'+ui('Pausar la conversación','대화 일시 정지','Pause the conversation')+'">'+ui('Pausar','일시 정지','Pause')+'</button>')
+      +'<button type="button" class="btn-rojo" data-act="conv-end" aria-label="'+ui('Terminar la conversación','대화 끝내기','End the conversation')+'">'+ui('Terminar','끝내기','End')+'</button></div>';
   }
   html+='<p id="conv-interim" class="aviso" style="'+(conv.interim&&conv.status==='listening'?'':'display:none;')+'font-style:italic">'+esc(conv.interim)+(conv.interim?'…':'')+'</p>';
   var last=conv.turns[conv.turns.length-1];
   if(last){
-    html+='<section class="card resultado" aria-label="'+ui('Última traducción de la conversación','마지막 번역')+'">'
-      +'<p class="etiqueta">'+(last.from==='es'?ui('Tú dijiste:','내가 한 말:'):ui('Él dijo:','상대가 한 말:'))+' '+esc(last.original)+'</p>'
-      +'<p class="grande-txt'+(last.from==='es'?' ko':'')+'">'+esc(last.translation)+'</p>'
+    html+='<section class="card resultado" aria-label="'+ui('Última traducción de la conversación','마지막 번역','Last translation')+'">'
+      +'<p class="etiqueta">'+(last.from===conv.mine?ui('Tú dijiste:','내가 한 말:','You said:'):ui('La otra persona dijo:','상대가 한 말:','The other person said:'))+' '+esc(last.original)+'</p>'
+      +'<p class="grande-txt'+(last.to==='ko'?' ko':'')+'" lang="'+(last.to||'')+'">'+esc(last.translation)+'</p>'
       +(last.romanization?'<p class="rom">'+esc(last.romanization)+'</p>':'')
-      +(last.provider?'<p class="prov">'+ui('Traducido con','번역:')+' '+esc(last.provider)+'</p>':'')
+      +(last.provider?'<p class="prov">'+ui('Traducido con','번역:','Translated with')+' '+esc(last.provider)+'</p>':'')
       +'</section>';
   }
   if(conv.turns.length){
-    html+='<section class="seccion" aria-label="'+ui('Historial de la conversación','대화 기록')+'"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2>'+ui('Conversación','대화')+' ('+conv.turns.length+')</h2>'
-      +'<button type="button" class="volver" style="color:var(--red);font-size:14px" data-act="chat-history-open" aria-label="Borrar historial del chat / 채팅 기록 삭제">'+icon('trash-2',16)+' '+ui('Borrar historial','기록 삭제')+'</button></div>'
+    html+='<section class="seccion" aria-label="'+ui('Historial de la conversación','대화 기록','Conversation history')+'"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2>'+ui('Conversación','대화','Conversation')+' ('+conv.turns.length+')</h2>'
+      +'<button type="button" class="volver" style="color:var(--red);font-size:14px" data-act="chat-history-open" aria-label="Borrar historial del chat / 채팅 기록 삭제">'+icon('trash-2',16)+' '+ui('Borrar historial','기록 삭제','Delete history')+'</button></div>'
       +'<div class="lista">'+conv.turns.map(function(t){
-        return '<article class="turno '+(t.from==='es'?'yo':'el')+'">'
-          +'<p class="quien">'+(t.from==='es'?ui('Tú (español)','나 (스페인어)'):ui('Él (coreano)','상대 (한국어)'))+': '+esc(t.original)+'</p>'
-          +'<p class="txt'+(t.from==='es'?' ko':'')+'">'+esc(t.translation)+'</p>'
+        return '<article class="turno '+(t.from===conv.mine?'yo':'el')+'">'
+          +'<p class="quien">'+(t.from===conv.mine?ui('Tú','나','You'):ui('La otra persona','상대','The other person'))+' ('+esc(langLabel(t.from))+'): '+esc(t.original)+'</p>'
+          +'<p class="txt'+(t.to==='ko'?' ko':'')+'" lang="'+(t.to||'')+'">'+esc(t.translation)+'</p>'
           +(t.romanization?'<p class="rom">'+esc(t.romanization)+'</p>':'')
-          +'<div class="fila"><button type="button" class="pill" data-act="speak-lang" data-text="'+esc(t.translation)+'" data-lang="'+(t.from==='es'?'ko-KR':'es-ES')+'" aria-label="'+ui('Repetir en voz alta','다시 듣기')+': '+esc(t.translation)+'">'+icon('volume-2',16)+' '+ui('Repetir','다시 듣기')+'</button></div>'
+          +'<div class="fila"><button type="button" class="pill" data-act="speak-lang" data-text="'+esc(t.translation)+'" data-lang="'+speechLang(t.to)+'" aria-label="'+ui('Repetir en voz alta','다시 듣기','Repeat aloud')+': '+esc(t.translation)+'">'+icon('volume-2',16)+' '+ui('Repetir','다시 듣기','Repeat')+'</button></div>'
           +'</article>';
       }).join('')+'</div></section>';
   }
@@ -896,7 +959,7 @@ function convListen(){
   var rec;
   try{rec=new Ctor();}catch(e){convSchedule(2000);return;}
   var startedAt=Date.now();
-  rec.lang=conv.lang==='es'?'es-ES':'ko-KR';
+  rec.lang=speechLang(conv.lang);
   rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=1;
   rec.onresult=function(ev){
     var finalText='',confidence=0,interimText='';
@@ -932,30 +995,35 @@ function convListen(){
   };
   conv.rec=rec;conv.status='listening';
   var estado=document.getElementById('conv-estado');
-  if(estado)estado.textContent=conv.lang==='es'?ui('Escuchando español…','스페인어 듣는 중…'):ui('Escuchando coreano…','한국어 듣는 중…');
+  if(estado)estado.textContent=ui('Escuchando ','듣는 중: ','Listening in ')+langLabel(conv.lang)+'…';
   try{rec.start();}catch(e){conv.rec=null;convSchedule(2000);}
 }
 function convSwitchLang(lang,message){
   conv.lang=lang;conv.notice=message;convStopRec();convRender();convSchedule(600);
 }
+function convDetectLang(text,confidence){
+  var pair=[conv.mine,conv.other];
+  if(hasHangul(text))return pair.indexOf('ko')>=0?'ko':conv.lang;
+  var scores={es:spanishScore(text),en:englishScore(text),ko:0};
+  var a=pair[0],b=pair[1];
+  if(scores[a]>=0.2||scores[b]>=0.2)return scores[a]>=scores[b]?a:b;
+  if(confidence>=0.55||text.split(/\s+/).length<=2)return conv.lang;
+  return convOtherOf(conv.lang);
+}
 function convHandleTranscript(text,confidence){
-  if(conv.lang==='es'){
-    if(hasHangul(text)){conv.lang='ko';convHandleTurn(text,'ko');return;}
-    if(spanishScore(text)>=0.2||confidence>=0.55||text.split(/\s+/).length<=2){convHandleTurn(text,'es');return;}
-    convSwitchLang('ko','Parece que habló en coreano. Ya estoy escuchando en coreano: que repita la frase, por favor.');
-    return;
+  var detected=convDetectLang(text,confidence);
+  if(detected===conv.lang||confidence>=0.35||hasHangul(text)){
+    conv.lang=detected;convHandleTurn(text,detected);return;
   }
-  if(hasHangul(text)){convHandleTurn(text,'ko');return;}
-  if(spanishScore(text)>=0.2){conv.lang='es';convHandleTurn(text,'es');return;}
-  convSwitchLang('es','Parece que hablaste en español. Ya estoy escuchando en español: repite la frase, por favor.');
+  convSwitchLang(detected,ui('Parece que habló en ','상대가 말한 언어: ','It sounds like they spoke ')+langLabel(detected)+ui('. Ya estoy escuchando en ese idioma: que repita la frase, por favor.','. 그 언어로 듣고 있어요: 다시 말해 주세요.','. I am now listening in that language: please repeat the sentence.'));
 }
 function convSpeakTurn(turn){
   conv.turns.push(turn);
-  addHistory(turn.from==='es'?'es-ko':'ko-es',turn.original,turn.translation,turn.romanization);
+  addHistory(turn.from+'-'+turn.to,turn.original,turn.translation,turn.romanization);
   conv.notice='';conv.status='speaking';
   convStopRec();
   convRender();
-  hablar(turn.translation,turn.from==='es'?'ko-KR':'es-ES',0.92,function(){
+  hablar(turn.translation,speechLang(turn.to),0.92,function(){
     conv.handling=false;
     if(!conv.active||conv.paused)return;
     conv.status='listening';convRender();
@@ -965,9 +1033,10 @@ function convSpeakTurn(turn){
 function convHandleTurn(text,from){
   conv.handling=true;convStopRec();
   conv.status='translating';convRender();
-  translateText(text.slice(0,600),from).then(function(out){
+  var to=convOtherOf(from);
+  translateText(text.slice(0,600),from,to).then(function(out){
     if(!conv.active)return;
-    convSpeakTurn({from:from,original:text,translation:out.translation,romanization:out.romanization,provider:out.provider});
+    convSpeakTurn({from:from,to:to,original:text,translation:out.translation,romanization:out.romanization,provider:out.provider});
   }).catch(function(err){
     conv.handling=false;
     if(!conv.active)return;
@@ -984,7 +1053,7 @@ function convStart(){
     conv.notice='Sin conexión: la conversación necesita internet para entender y traducir. Conéctate y toca Iniciar otra vez.';
     convRender();return;
   }
-  conv.notice='';conv.active=true;conv.paused=false;conv.handling=false;conv.fastFail=0;conv.lang='es';
+  conv.notice='';conv.active=true;conv.paused=false;conv.handling=false;conv.fastFail=0;conv.lang=conv.mine;
   convRender();convListen();
 }
 function convPause(){
@@ -1034,7 +1103,7 @@ var SALA_BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884
 var SALA_ALPHABET='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 var SALA_STORE_KEY='coreano-sala-activa-v1';
 var sala={code:'',joinCode:'',invited:false,restored:false,
-  lang:storeGet('coreano-sala-idioma','es')==='ko'?'ko':'es',
+  lang:langOk(storeGet('coreano-sala-idioma','es'))?storeGet('coreano-sala-idioma','es'):'es',
   /* Audio apagado por defecto (28-12-2026, pedido por Moussa):
      un mensaje que llega NO se lee solo. Se escucha tocando
      «Escuchar» en el mensaje, o activando él el interruptor
@@ -1372,7 +1441,7 @@ function salaPresence(){
   if(!salaAnyConnected())return;
   sala.lastPresenceAt=Date.now();
   salaPublishEncrypted('hola',{
-    lang:sala.lang,v:4,
+    lang:sala.lang,v:5,
     pushTopic:salaAdvertisedPushTopic()
   },null,0);
 }
@@ -1385,7 +1454,7 @@ function salaSendSync(force){
   if(!force&&now-sala.lastSyncAt<2000)return;
   sala.lastSyncAt=now;
   salaPublishEncrypted('sync',
-    {v:4,have:Object.keys(sala.seen).slice(-100),
+    {v:5,have:Object.keys(sala.seen).slice(-100),
      pushTopic:salaAdvertisedPushTopic()},null,1);
 }
 function salaMarkReceived(mid){
@@ -1417,8 +1486,8 @@ function salaFlushOutbox(force){
   pending.forEach(function(m){
     chain=chain.then(function(){
       return salaPublishEncrypted('msg',
-        {lang:m.fromLang,original:m.original,translation:m.translation,
-         romanization:m.romanization||'',mid:m.mid,v:4,
+        {lang:m.fromLang,toLang:m.toLang||defaultOther(m.fromLang),original:m.original,translation:m.translation,
+         romanization:m.romanization||'',mid:m.mid,v:5,
          pushTopic:salaAdvertisedPushTopic()},
         {mid:m.mid},1).then(function(sent){
           if(sent&&m.status==='guardado')m.status='enviado';
@@ -1639,7 +1708,7 @@ function salaValidPushTopic(topic){
    ningún sonido»). Quien tenga el código de la sala ya puede
    entrar en ella; este tema no añade exposición nueva. */
 function salaLangPushTopic(lang){
-  if(!sala.code||(lang!=='es'&&lang!=='ko'))return '';
+  if(!sala.code||!langOk(lang))return '';
   return 'coreano-'+salaHash(sala.code+'|idioma:'+lang,37)
     +salaHash(sala.code+'|idioma:'+lang,41);
 }
@@ -1670,11 +1739,13 @@ function salaPeerPushTargets(){
   if(sala.peerLeft)return [];
   var targets=[];
   if(salaValidPushTopic(sala.peerPushTopic))targets.push(sala.peerPushTopic);
-  var peerLang=sala.peerLang||(sala.lang==='es'?'ko':'es');
-  if(peerLang!==sala.lang){
-    var langTopic=salaLangPushTopic(peerLang);
-    if(langTopic&&targets.indexOf(langTopic)<0)targets.push(langTopic);
-  }
+  var peerLangs=sala.peerLang?[sala.peerLang]:['es','ko','en'];
+  peerLangs.forEach(function(peerLang){
+    if(peerLang!==sala.lang){
+      var langTopic=salaLangPushTopic(peerLang);
+      if(langTopic&&targets.indexOf(langTopic)<0)targets.push(langTopic);
+    }
+  });
   return targets;
 }
 function salaUrlB64ToBytes(text){
@@ -1985,7 +2056,7 @@ function salaQueueSpeak(text){
     var queue=sala.speakQueue;
     sala.speakQueue=[];sala.speakTimer=null;
     if(queue.length){
-      hablar(queue[queue.length-1],sala.lang==='es'?'es-ES':'ko-KR',0.92);
+      hablar(queue[queue.length-1],speechLang(sala.lang),0.92);
     }
   },sala.notifyOn?1200:700);
 }
@@ -1999,7 +2070,7 @@ function salaOnMessage(obj){
       /* Duplicado (otro broker o reenvío): no se repite en
          pantalla, pero se vuelve a acusar recibo. */
       if(salaSetPeer(true,'',0))salaPresence();
-      salaPublishEncrypted('ack',{mid:mid,v:4,pushTopic:salaAdvertisedPushTopic()},null,1);
+      salaPublishEncrypted('ack',{mid:mid,v:5,pushTopic:salaAdvertisedPushTopic()},null,1);
       return;
     }
   }
@@ -2013,7 +2084,7 @@ function salaOnMessage(obj){
 function salaOnDecrypted(obj,payload){
   if(obj.t==='hola'){
     var returned=salaSetPeer(true,
-      payload.lang==='ko'||payload.lang==='es'?payload.lang:'',
+      langOk(payload.lang)?payload.lang:'',
       typeof payload.v==='number'?payload.v:1);
     salaSetPeerPushTopic(payload.pushTopic);
     if(returned){
@@ -2048,11 +2119,12 @@ function salaOnDecrypted(obj,payload){
   }
   var original=String(payload.original||'').slice(0,600);
   var translation=String(payload.translation||'').slice(0,1000);
-  var fromLang=payload.lang==='ko'?'ko':'es';
+  var fromLang=langOk(payload.lang)?payload.lang:'es';
+  var toLang=langOk(payload.toLang)?payload.toLang:defaultOther(fromLang);
   if(!original||!translation)return;
   var mid=String(obj.mid||payload.mid||'');
   if(mid&&sala.seen[mid]){
-    salaPublishEncrypted('ack',{mid:mid,v:4,pushTopic:salaAdvertisedPushTopic()},null,1);
+    salaPublishEncrypted('ack',{mid:mid,v:5,pushTopic:salaAdvertisedPushTopic()},null,1);
     return;
   }
   if(salaSetPeer(true,fromLang,typeof payload.v==='number'?payload.v:(mid?2:1)))salaPresence();
@@ -2062,15 +2134,27 @@ function salaOnDecrypted(obj,payload){
     var keys=Object.keys(sala.seen);
     if(keys.length>200)keys.slice(0,keys.length-200).forEach(function(k){delete sala.seen[k];});
   }
-  sala.messages.push({mine:false,mid:mid,fromLang:fromLang,original:original,
+  var received={mine:false,mid:mid,fromLang:fromLang,toLang:toLang,original:original,
     translation:translation,romanization:String(payload.romanization||'').slice(0,500),
-    ts:typeof obj.ts==='number'?obj.ts:Date.now()});
+    ts:typeof obj.ts==='number'?obj.ts:Date.now()};
+  sala.messages.push(received);
   salaSortMessages();
   salaSave();
-  if(mid)salaPublishEncrypted('ack',{mid:mid,v:4,pushTopic:salaAdvertisedPushTopic()},null,1);
+  if(mid)salaPublishEncrypted('ack',{mid:mid,v:5,pushTopic:salaAdvertisedPushTopic()},null,1);
   salaRender();
-  var translationLang=fromLang==='es'?'ko':'es';
-  var speakText=translationLang===sala.lang?translation:original;
+  /* Si quien envió aún no sabía mi idioma y tradujo a otro (p. ej.
+     yo en inglés y me llegó en coreano), se re-traduce el original
+     a mi idioma en este móvil y la tarjeta se actualiza sola. */
+  if(toLang!==sala.lang&&fromLang!==sala.lang){
+    translateText(original,fromLang,sala.lang).then(function(out){
+      received.translation=out.translation;
+      received.romanization=out.romanization||'';
+      received.toLang=sala.lang;
+      salaSave();salaRender();
+      if(sala.voiceOn)salaQueueSpeak(out.translation);
+    }).catch(function(){});
+  }
+  var speakText=toLang===sala.lang?translation:(fromLang===sala.lang?original:translation);
   /* Pitido + vibración larga + notificación del móvil: que se
      entere de que ha llegado un mensaje aunque no esté mirando
      la pantalla. Sin canción. Si el timbre push ya hizo sonar
@@ -2461,14 +2545,15 @@ function salaSend(rawText,typed){
     sala.busy=false;
     return true;
   }
-  translateText(text,sala.lang).then(function(out){
+  var targetLang=(sala.peerLang&&sala.peerLang!==sala.lang)?sala.peerLang:defaultOther(sala.lang);
+  translateText(text,sala.lang,targetLang).then(function(out){
     if(!settle())return;
     /* Primero se guarda en este móvil y después se envía: aunque
        la pantalla se apague o se corte la conexión, el mensaje no
        se pierde; se reenvía solo hasta que el otro móvil acuse
        recibo («Recibido» en pantalla). */
     var mid=sala.clientId+'-'+Date.now()+'-'+(++sala.msgSeq);
-    var message={mine:true,mid:mid,fromLang:sala.lang,original:text,
+    var message={mine:true,mid:mid,fromLang:sala.lang,toLang:targetLang,original:text,
       translation:out.translation,romanization:out.romanization||'',
       ts:Date.now(),status:'guardado'};
     sala.messages.push(message);
@@ -2485,8 +2570,8 @@ function salaSend(rawText,typed){
        el otro móvil despierte y acuse recibo por MQTT. */
     salaSendPushAlert(mid);
     salaPublishEncrypted('msg',
-      {lang:sala.lang,original:text,translation:out.translation,
-       romanization:out.romanization||'',mid:mid,v:4,
+      {lang:sala.lang,toLang:targetLang,original:text,translation:out.translation,
+       romanization:out.romanization||'',mid:mid,v:5,
        pushTopic:salaAdvertisedPushTopic()},
       {mid:mid},1).then(function(sent){
         if(sent&&message.status==='guardado'){
@@ -2509,7 +2594,7 @@ function salaSend(rawText,typed){
 function salaDictate(){
   if(sala.listening){stopDictation();sala.listening=false;salaRender();return;}
   sala.dictError='';
-  dictar(sala.lang==='es'?'es-ES':'ko-KR',
+  dictar(speechLang(sala.lang),
     function(text){sala.listening=false;salaSend(text);},
     function(err){sala.listening=false;sala.dictError=err;salaRender();},
     function(listening){sala.listening=listening;salaRender();});
@@ -2803,25 +2888,24 @@ function salaDrawQr(canvas,text){
 function salaHtml(){
   var dentro=sala.status==='dentro';
   var conectando=sala.status==='conectando';
-  var html='<h1>'+ui('Conversación','대화')+'</h1>'+convSegHtml()+chatToolsHtml()
-    +'<p class="sub">'+ui('Cada uno en su móvil: tú hablas o escribes en tu idioma y a la otra persona le llega traducido al suyo. Y al revés. Los mensajes no se leen solos: para escuchar uno, toca «Escuchar» en ese mensaje.','각자 자기 휴대폰에서: 내 언어로 말하거나 쓰면 상대에게 번역되어 도착해요. 반대도 마찬가지예요. 메시지는 저절로 읽히지 않아요: 들으려면 메시지에서 «듣기»를 누르세요.')+'</p>'
+  var html='<h1>'+ui('Conversación','대화','Conversation')+'</h1>'+convSegHtml()+chatToolsHtml()
+    +'<p class="sub">'+ui('Cada uno en su móvil: tú hablas o escribes en tu idioma y a la otra persona le llega traducido al suyo. Y al revés. Los mensajes no se leen solos: para escuchar uno, toca «Escuchar» en ese mensaje.','각자 자기 휴대폰에서: 내 언어로 말하거나 쓰면 상대에게 번역되어 도착해요. 반대도 마찬가지예요. 메시지는 저절로 읽히지 않아요: 들으려면 메시지에서 «듣기»를 누르세요.','Each of you on your own phone: speak or write in your language (Spanish, Korean or English) and the other person gets it translated into theirs. Messages are not read aloud on their own: tap “Listen” on a message to hear it.')+'</p>'
     +'<div class="aviso-sala" role="note">'
-    +(uiLang==='ko'
+    +(uiLang==='en'
+      ?'<p>Both phones need internet. The room stays saved on this phone until you tap “Leave the room”: if the screen turns off or you lose coverage, you do not leave the chat; when it wakes up it reconnects on its own and saved messages arrive then. The code is secret: anyone who has it can enter the room and read it. Messages are encrypted with that code. To translate, your text goes through a free translator (MyMemory, and Google if its quota runs out): do not send sensitive data (passwords, bank details…).</p>'
+      :uiLang==='ko'
       ?'<p class="ko" lang="ko">두 휴대폰 모두 인터넷이 필요해요. 방은 «방 나가기»를 누를 때까지 이 휴대폰에 저장돼요: 화면이 꺼져도 채팅에서 나가지 않고, 깨면 자동으로 다시 연결되어 저장된 메시지가 도착해요. 코드는 비밀이에요: 코드를 가진 사람은 방에 들어와 읽을 수 있어요. 메시지는 그 코드로 암호화돼요. 번역을 위해 내 글은 무료 번역 서비스를 거쳐요: 비밀번호나 은행 정보 같은 민감한 내용은 보내지 마세요.</p>'
       :'<p>Necesita internet en los dos móviles. La sala queda guardada en este móvil hasta que toques «Salir de la sala»: si la pantalla se apaga o pierdes la cobertura, no sales del chat; al despertar se reconecta solo y los mensajes guardados llegan entonces. El código es secreto: quien lo tenga puede entrar en la sala y leerla. Los mensajes van cifrados con ese código, así que el servicio público que los pasa no puede leerlos. Para traducir, tu texto pasa por un traductor gratuito (MyMemory y, si agota su cuota, Google): no mandes datos sensibles (contraseñas, banco…). Para avisarte con la pantalla apagada se usa ntfy.sh solo como timbre: recibe un aviso genérico («mensaje nuevo») y un código secreto de aviso, nunca el texto del mensaje.</p>'
       +'<p class="ko" lang="ko">두 휴대폰 모두 인터넷이 필요해요. 화면이 꺼져도 방에서 나가지 않아요. 코드는 비밀이에요.</p>')
     +'</div>'
-    +'<p style="margin:16px 0 0;font-weight:800">'+ui('Mi idioma · 내 언어','내 언어 · Mi idioma')+'</p>'
-    +'<div class="seg" style="margin-top:8px" role="group" aria-label="'+ui('Mi idioma','내 언어')+'">'
-    +'<button type="button" data-act="sala-lang" data-lang="es" class="'+(sala.lang==='es'?'on':'')+'" aria-pressed="'+(sala.lang==='es')+'">'+ui('Español','스페인어')+'</button>'
-    +'<button type="button" data-act="sala-lang" data-lang="ko" class="'+(sala.lang==='ko'?'on':'')+'" aria-pressed="'+(sala.lang==='ko')+'">'+ui('한국어 Coreano','한국어')+'</button>'
-    +'</div>'
-    +'<div class="fila"><button type="button" class="pill'+(sala.voiceOn?' principal':'')+'" data-act="sala-voice" aria-pressed="'+sala.voiceOn+'" aria-label="'+ui('Leer en voz alta lo que reciba','받은 메시지 소리 내어 읽기')+'">'+icon('volume-2',18)+' '+ui('Leer en voz alta lo que reciba','받은 메시지 소리 내어 읽기')+': '+uiYesNo(sala.voiceOn)+'</button>'
-    +'<button type="button" class="pill'+(sala.notifyOn?' principal':'')+'" data-act="sala-notify" aria-pressed="'+sala.notifyOn+'" aria-label="'+ui('Aviso sonoro cuando llega un mensaje','메시지가 오면 소리로 알리기')+'">'+icon('bell',18)+' '+ui('Aviso sonoro al recibir','받을 때 소리 알림')+': '+uiYesNo(sala.notifyOn)+'</button>'
-    +(sala.notifyOn?'<button type="button" class="pill" data-act="sala-notify-test" aria-label="'+ui('Probar el sonido de aviso y la notificación del móvil','알림 소리 테스트')+'">'+icon('volume-2',18)+' '+ui('Probar sonido','소리 테스트')+'</button>':'')
-    +(sala.notifyOn&&sala.wantConnected?'<button type="button" class="pill" data-act="sala-notify-test-off" aria-label="'+ui('Probar el aviso con la pantalla apagada dentro de diez segundos','화면이 꺼진 상태로 알림 테스트')+'">'+icon('bell',18)+' '+ui('Probar con pantalla apagada','화면 꺼짐 테스트')+'</button>':'')
-    +(sala.notifyOn&&salaNotificationPermission()==='default'?'<button type="button" class="pill principal" data-act="sala-notify-permission" aria-label="'+ui('Activar la notificación del móvil cuando llegue un mensaje','휴대폰 알림 켜기')+'">'+icon('bell',18)+' '+ui('Activar notificación en el móvil','휴대폰 알림 켜기')+'</button>':'')
-    +'<button type="button" class="pill'+(sala.wakeOn?' principal':'')+'" data-act="sala-wake" aria-pressed="'+sala.wakeOn+'" aria-label="'+ui('Mantener la pantalla encendida mientras estoy en la sala','방에 있는 동안 화면 켜 두기')+'">'+icon('smartphone',18)+' '+ui('Pantalla encendida en la sala','방에서 화면 켜 두기')+': '+uiYesNo(sala.wakeOn)+'</button></div>'
+    +'<p style="margin:16px 0 0;font-weight:800">'+ui('Mi idioma · 내 언어 · My language','내 언어 · Mi idioma · My language','My language · Mi idioma · 내 언어')+'</p>'
+    +langSegHtml('sala-lang',sala.lang,ui('Mi idioma','내 언어','My language'))
+    +'<div class="fila"><button type="button" class="pill'+(sala.voiceOn?' principal':'')+'" data-act="sala-voice" aria-pressed="'+sala.voiceOn+'" aria-label="'+ui('Leer en voz alta lo que reciba','받은 메시지 소리 내어 읽기','Read aloud what I receive')+'">'+icon('volume-2',18)+' '+ui('Leer en voz alta lo que reciba','받은 메시지 소리 내어 읽기','Read aloud what I receive')+': '+uiYesNo(sala.voiceOn)+'</button>'
+    +'<button type="button" class="pill'+(sala.notifyOn?' principal':'')+'" data-act="sala-notify" aria-pressed="'+sala.notifyOn+'" aria-label="'+ui('Aviso sonoro cuando llega un mensaje','메시지가 오면 소리로 알리기','Sound alert when a message arrives')+'">'+icon('bell',18)+' '+ui('Aviso sonoro al recibir','받을 때 소리 알림','Sound alert on receiving')+': '+uiYesNo(sala.notifyOn)+'</button>'
+    +(sala.notifyOn?'<button type="button" class="pill" data-act="sala-notify-test" aria-label="'+ui('Probar el sonido de aviso y la notificación del móvil','알림 소리 테스트')+'">'+icon('volume-2',18)+' '+ui('Probar sonido','소리 테스트','Test sound')+'</button>':'')
+    +(sala.notifyOn&&sala.wantConnected?'<button type="button" class="pill" data-act="sala-notify-test-off" aria-label="'+ui('Probar el aviso con la pantalla apagada dentro de diez segundos','화면이 꺼진 상태로 알림 테스트')+'">'+icon('bell',18)+' '+ui('Probar con pantalla apagada','화면 꺼짐 테스트','Test with screen off')+'</button>':'')
+    +(sala.notifyOn&&salaNotificationPermission()==='default'?'<button type="button" class="pill principal" data-act="sala-notify-permission" aria-label="'+ui('Activar la notificación del móvil cuando llegue un mensaje','휴대폰 알림 켜기')+'">'+icon('bell',18)+' '+ui('Activar notificación en el móvil','휴대폰 알림 켜기','Turn on phone notifications')+'</button>':'')
+    +'<button type="button" class="pill'+(sala.wakeOn?' principal':'')+'" data-act="sala-wake" aria-pressed="'+sala.wakeOn+'" aria-label="'+ui('Mantener la pantalla encendida mientras estoy en la sala','방에 있는 동안 화면 켜 두기')+'">'+icon('smartphone',18)+' '+ui('Pantalla encendida en la sala','방에서 화면 켜 두기','Keep screen on in the room')+': '+uiYesNo(sala.wakeOn)+'</button></div>'
     +(sala.notifyOn?'<p class="sub">Con la app despierta suena un pitido fuerte y vibra el móvil (volumen multimedia), sin canción. Con la pantalla apagada o la app cerrada, Android avisa con su sonido de notificación y vibración. Toca «Probar con pantalla apagada» y apaga la pantalla para comprobarlo.</p>':'')
     +(sala.notifyOn&&salaNotificationPermission()==='denied'?'<p class="aviso rojo" role="alert">Las notificaciones de esta app están bloqueadas en el móvil, así que no podrá avisarte con la pantalla apagada. Actívalas en Ajustes del móvil → Aplicaciones → Coreano → Notificaciones. El pitido y la vibración sí funcionan con la app abierta.</p>':'')
     +(sala.notifyOn&&sala.wantConnected&&sala.pushStatus==='sin-permiso'?'<p class="aviso rojo" role="alert">En este móvil falta aceptar las notificaciones: sin eso no te avisará con la pantalla apagada. Toca «Activar notificación en el móvil» arriba y acepta.</p>':'')
@@ -2835,61 +2919,61 @@ function salaHtml(){
     +(sala.dictError?'<p class="aviso rojo" role="alert">'+esc(sala.dictError)+'</p>':'');
   if(!dentro&&!conectando){
     if(sala.invited){
-      html+='<p class="aviso" role="status">'+ui('Te han invitado a una sala: elige tu idioma arriba y toca «Entrar en la sala».','방에 초대받았어요: 위에서 내 언어를 고르고 «입장하기»를 누르세요.')+'</p>';
+      html+='<p class="aviso" role="status">'+ui('Te han invitado a una sala: elige tu idioma arriba y toca «Entrar en la sala».','방에 초대받았어요: 위에서 내 언어를 고르고 «입장하기»를 누르세요.','You have been invited to a room: choose your language above and tap “Enter the room”.')+'</p>';
     }
-    var crearHtml='<section class="card" style="margin-top:16px" aria-label="'+ui('Crear una sala','방 만들기')+'">'
+    var crearHtml='<section class="card" style="margin-top:16px" aria-label="'+ui('Crear una sala','방 만들기','Create a room')+'">'
       +'<h2>'+icon('users',20)+' '+ui('Crear una sala · 방 만들기','방 만들기')+'</h2>'
       +'<p class="sub">'+ui('Se crea un código secreto y un enlace para compartir. La otra persona solo toca el enlace, elige su idioma y entra.','비밀 코드와 공유 링크가 만들어져요. 상대는 링크를 누르고 자기 언어를 골라 입장하면 돼요.')+'</p>'
-      +'<button type="button" class="btn-grande" data-act="sala-create" aria-label="'+ui('Crear una sala nueva y compartir el enlace','새 방 만들고 링크 공유')+'">'+icon('share-2',22)+' '+ui('Crear sala y compartir','방 만들고 공유')+'</button>'
+      +'<button type="button" class="btn-grande" data-act="sala-create" aria-label="'+ui('Crear una sala nueva y compartir el enlace','새 방 만들고 링크 공유')+'">'+icon('share-2',22)+' '+ui('Crear sala y compartir','방 만들고 공유','Create room and share')+'</button>'
       +'</section>';
     var entrarHtml='<section class="card" style="margin-top:16px" aria-label="'+ui('Entrar en una sala con código','코드로 방 입장')+'">'
-      +'<h2>'+ui('Entrar con un código · 코드로 입장','코드로 입장')+'</h2>'
+      +'<h2>'+ui('Entrar con un código · 코드로 입장','코드로 입장','Enter with a code')+'</h2>'
       +'<p class="sub">'+ui('Pega el código o el enlace entero que te compartieron.','공유받은 코드나 링크 전체를 붙여넣으세요.')+'</p>'
       +'<label style="display:block;margin-top:12px"><span class="sr-only">'+ui('Código o enlace de la sala','방 코드나 링크')+'</span>'
       +'<input id="sala-join" class="texto-input" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" value="'+esc(sala.joinCode)+'"></label>'
-      +'<button type="button" class="btn-rojo" data-act="sala-join" aria-label="'+ui('Entrar en la sala con ese código','그 코드로 입장하기')+'">'+icon('arrow-right',22)+' '+ui('Entrar en la sala · 입장하기','입장하기')+'</button>'
+      +'<button type="button" class="btn-rojo" data-act="sala-join" aria-label="'+ui('Entrar en la sala con ese código','그 코드로 입장하기')+'">'+icon('arrow-right',22)+' '+ui('Entrar en la sala · 입장하기','입장하기','Enter the room')+'</button>'
       +'</section>';
     /* Al invitado, primero entrar; a quien crea, primero crear. */
     html+=sala.invited?(entrarHtml+crearHtml):(crearHtml+entrarHtml);
     return html;
   }
-  var estadoTxt=dentro?ui('Dentro de la sala','방 안에 있어요'):ui('Reconectando con la sala automáticamente…','방에 자동으로 다시 연결 중…');
+  var estadoTxt=dentro?ui('Dentro de la sala','방 안에 있어요','Inside the room'):ui('Reconectando con la sala automáticamente…','방에 자동으로 다시 연결 중…');
   html+='<section class="card" style="margin-top:16px" aria-label="'+ui('Tu sala','내 방')+'">'
     +'<p class="estado-sala" role="status"><span class="punto '+(dentro?'verde':'hablando')+'"></span>'+estadoTxt+'</p>'
     +(conectando&&salaReconnectAttempts()>=2?'<p class="sub">'+ui('No consigo conectar todavía. Revisa tu internet; sigo reintentando solo y tus mensajes quedan guardados.','아직 연결하지 못했어요. 인터넷을 확인하세요. 자동으로 계속 다시 시도하고 메시지는 저장돼요.')+'</p>':'')
-    +'<p class="sub" style="margin-top:12px">'+ui('Código de la sala (secreto):','방 코드 (비밀):')+'</p>'
+    +'<p class="sub" style="margin-top:12px">'+ui('Código de la sala (secreto):','방 코드 (비밀):','Room code (secret):')+'</p>'
     +'<p class="codigo-sala">'+esc(sala.code)+'</p>'
     +'<p class="enlace-sala">'+esc(salaLink())+'</p>'
     +'<canvas id="sala-qr" class="qr-sala" role="img" aria-label="'+ui('Código QR con el enlace de la sala: que lo escanee con la cámara de su móvil','방 링크 QR 코드')+'"></canvas>'
     +'<p class="sub" style="text-align:center">'+ui('Que lo escanee con la cámara de su móvil y entra directo. O comparte el enlace o el código:','상대 휴대폰 카메라로 스캔하면 바로 입장해요. 링크나 코드를 공유해도 돼요:')+'</p>'
     +'<div class="fila">'
-    +'<button type="button" class="pill principal" data-act="sala-share" aria-label="'+ui('Compartir el enlace de la sala','방 링크 공유')+'">'+icon('share-2',18)+' '+ui('Compartir enlace','링크 공유')+'</button>'
-    +'<button type="button" class="pill" data-act="sala-copy-link" aria-label="'+ui('Copiar el enlace de la sala','방 링크 복사')+'">'+icon('copy',18)+' <span>'+(sala.copied==='enlace'?ui('Enlace copiado','링크 복사됨'):ui('Copiar enlace','링크 복사'))+'</span></button>'
-    +'<button type="button" class="pill" data-act="sala-copy-code" aria-label="'+ui('Copiar el código de la sala','방 코드 복사')+'">'+icon('copy',18)+' <span>'+(sala.copied==='codigo'?ui('Código copiado','코드 복사됨'):ui('Copiar código','코드 복사'))+'</span></button>'
+    +'<button type="button" class="pill principal" data-act="sala-share" aria-label="'+ui('Compartir el enlace de la sala','방 링크 공유')+'">'+icon('share-2',18)+' '+ui('Compartir enlace','링크 공유','Share link')+'</button>'
+    +'<button type="button" class="pill" data-act="sala-copy-link" aria-label="'+ui('Copiar el enlace de la sala','방 링크 복사')+'">'+icon('copy',18)+' <span>'+(sala.copied==='enlace'?ui('Enlace copiado','링크 복사됨','Link copied'):ui('Copiar enlace','링크 복사','Copy link'))+'</span></button>'
+    +'<button type="button" class="pill" data-act="sala-copy-code" aria-label="'+ui('Copiar el código de la sala','방 코드 복사')+'">'+icon('copy',18)+' <span>'+(sala.copied==='codigo'?ui('Código copiado','코드 복사됨','Code copied'):ui('Copiar código','코드 복사','Copy code'))+'</span></button>'
     +'</div>'
     +'<p class="estado-sala" style="margin-top:14px" role="status"><span class="punto '+(sala.peer?'verde':(sala.peerKnown&&!sala.peerLeft?'hablando':''))+'"></span>'
-    +(sala.peer?ui('La otra persona está dentro','상대가 방 안에 있어요')
-      :(sala.peerLeft?ui('La otra persona salió de la sala','상대가 방을 나갔어요')
+    +(sala.peer?ui('La otra persona está dentro','상대가 방 안에 있어요','The other person is inside')
+      :(sala.peerLeft?ui('La otra persona salió de la sala','상대가 방을 나갔어요','The other person left the room')
       :(sala.peerKnown?ui('La otra persona sigue en la sala, pero su móvil está dormido o sin conexión. Tus mensajes quedan guardados y le llegan al despertar.','상대는 아직 방에 있지만 휴대폰이 잠자거나 연결이 없어요. 메시지는 저장되고 깨면 도착해요.')
-      :ui('Esperando a la otra persona…','상대를 기다리는 중…'))))+'</p>'
+      :ui('Esperando a la otra persona…','상대를 기다리는 중…','Waiting for the other person…'))))+'</p>'
     +(sala.peerKnown&&sala.peerVersion>0&&sala.peerVersion<4?'<p class="aviso rojo" role="alert">El otro móvil tiene una versión antigua de la app: que la abra una vez con internet para actualizarla y que acepte las notificaciones. Hasta entonces el aviso con la pantalla apagada puede no sonarle.</p>':'')
     +(sala.peerKnown&&!sala.peerLeft&&sala.peerVersion>=4&&!sala.peerPushTopic?'<p class="sub">El otro móvil aún no tiene activado el aviso con pantalla apagada (o lo tiene apagado, o no aceptó las notificaciones): que abra la sala y toque «Activar notificación en el móvil». Tus mensajes quedan guardados y le llegan al despertar su móvil.</p>':'')
     +(sala.peer&&sala.peerLang&&sala.peerLang===sala.lang
       ?'<p class="aviso rojo" role="alert">'+ui('Los dos habéis elegido el mismo idioma. Que uno cambie el suyo arriba para que la traducción llegue en el idioma correcto.','두 사람 모두 같은 언어를 골랐어요. 한 사람이 위에서 언어를 바꿔야 번역이 맞는 언어로 도착해요.')+'</p>':'')
     +'<div class="fila">'
     +(conectando?'<button type="button" class="pill" data-act="sala-retry" aria-label="'+ui('Reintentar la conexión ahora','지금 다시 연결')+'">'+ui('Reintentar ahora','지금 다시 연결')+'</button>':'')
-    +'<button type="button" class="pill" data-act="sala-leave" aria-label="'+ui('Salir de la sala','방 나가기')+'">'+icon('log-out',18)+' '+ui('Salir de la sala','방 나가기')+'</button>'
-    +'<button type="button" class="pill" style="color:var(--red);font-weight:800" data-act="chat-history-open" aria-label="Borrar historial del chat / 채팅 기록 삭제">'+icon('trash-2',18)+' '+ui('Borrar historial del chat','채팅 기록 삭제')+' ('+sala.messages.length+')</button>'
+    +'<button type="button" class="pill" data-act="sala-leave" aria-label="'+ui('Salir de la sala','방 나가기','Leave the room')+'">'+icon('log-out',18)+' '+ui('Salir de la sala','방 나가기','Leave the room')+'</button>'
+    +'<button type="button" class="pill" style="color:var(--red);font-weight:800" data-act="chat-history-open" aria-label="Borrar historial del chat / 채팅 기록 삭제">'+icon('trash-2',18)+' '+ui('Borrar historial del chat','채팅 기록 삭제','Delete chat history')+' ('+sala.messages.length+')</button>'
     +'</div></section>';
   if(sala.messages.length){
-    html+='<section class="seccion" aria-label="'+ui('Mensajes de la sala','방 메시지')+'"><div class="lista">'
+    html+='<section class="seccion" aria-label="'+ui('Mensajes de la sala','방 메시지','Room messages')+'"><div class="lista">'
       +sala.messages.map(function(m){
-        var translationLang=m.fromLang==='es'?'ko':'es';
-        var quien=m.mine?ui('Tú','나'):ui('La otra persona','상대');
-        var idioma=m.fromLang==='es'?ui('español','스페인어'):ui('coreano','한국어');
+        var translationLang=m.toLang||defaultOther(m.fromLang);
+        var quien=m.mine?ui('Tú','나','You'):ui('La otra persona','상대','The other person');
+        var idioma=langLabel(m.fromLang);
         var speakText=translationLang===sala.lang?m.translation:m.original;
         var estadoMsg='';
-        if(m.mine&&m.status==='recibido')estadoMsg='<p class="estado-msg ok">✓ '+ui('Recibido en el otro móvil','상대 휴대폰에 도착했어요')+'</p>';
+        if(m.mine&&m.status==='recibido')estadoMsg='<p class="estado-msg ok">✓ '+ui('Recibido en el otro móvil','상대 휴대폰에 도착했어요','Received on the other phone')+'</p>';
         else if(m.mine&&m.status==='enviado')estadoMsg='<p class="estado-msg">'+ui('Enviado · esperando a que el otro móvil lo confirme (si está dormido, llegará al despertar)','보냈어요 · 상대 휴대폰 확인을 기다리는 중 (잠자고 있으면 깨면 도착해요)')+'</p>';
         else if(m.mine)estadoMsg='<p class="estado-msg">'+ui('Guardado en este móvil · se enviará solo al volver la conexión','이 휴대폰에 저장됐어요 · 연결이 돌아오면 자동으로 보내요')+'</p>';
         return '<article class="turno '+(m.mine?'yo':'el')+'">'
@@ -2898,25 +2982,25 @@ function salaHtml(){
           +'<p class="txt'+(translationLang==='ko'?' ko':'')+'"'+(translationLang==='ko'?' lang="ko"':'')+'>'+esc(m.translation)+'</p>'
           +(m.romanization?'<p class="rom">'+esc(m.romanization)+'</p>':'')
           +estadoMsg
-          +'<div class="fila"><button type="button" class="pill principal" data-act="speak-lang" data-text="'+esc(speakText)+'" data-lang="'+(sala.lang==='es'?'es-ES':'ko-KR')+'" aria-label="'+ui('Escuchar en voz alta','소리 내어 듣기')+': '+esc(speakText)+'">'+icon('volume-2',16)+' '+ui('Escuchar','듣기')+'</button></div>'
+          +'<div class="fila"><button type="button" class="pill principal" data-act="speak-lang" data-text="'+esc(speakText)+'" data-lang="'+speechLang(sala.lang)+'" aria-label="'+ui('Escuchar en voz alta','소리 내어 듣기','Listen aloud')+': '+esc(speakText)+'">'+icon('volume-2',16)+' '+ui('Escuchar','듣기','Listen')+'</button></div>'
           +'</article>';
       }).join('')
       +'</div></section>';
   }else{
     html+='<p class="aviso" role="status">'+(sala.peer
-      ?ui('Ya estáis los dos dentro. Habla o escribe abajo y se lo mando traducido.','두 사람 모두 방 안에 있어요. 아래에서 말하거나 쓰면 번역해서 보내요.')
+      ?ui('Ya estáis los dos dentro. Habla o escribe abajo y se lo mando traducido.','두 사람 모두 방 안에 있어요. 아래에서 말하거나 쓰면 번역해서 보내요.','You are both inside. Speak or write below and I will send it translated.')
       :(sala.peerKnown&&!sala.peerLeft
         ?ui('Puedes escribir ya: tus mensajes quedan guardados y le llegan en cuanto su móvil despierte.','지금 써도 돼요: 메시지는 저장되고 상대 휴대폰이 깨면 도착해요.')
-        :ui('Comparte el enlace y espera a que entre. En cuanto esté dentro, aquí pondrá «La otra persona está dentro».','링크를 공유하고 상대가 들어오길 기다리세요. 들어오면 여기에 «상대가 방 안에 있어요»라고 나와요.')))
+        :ui('Comparte el enlace y espera a que entre. En cuanto esté dentro, aquí pondrá «La otra persona está dentro».','링크를 공유하고 상대가 들어오길 기다리세요. 들어오면 여기에 «상대가 방 안에 있어요»라고 나와요.','Share the link and wait for them to join. Once inside, it will say “The other person is inside” here.')))
       +'</p>';
   }
   html+='<div class="sala-composer">'
     +'<label style="display:block"><span class="sr-only">'+ui('Escribe en tu idioma para enviarlo traducido','내 언어로 쓰면 번역해서 보내요')+'</span>'
     +'<textarea id="sala-input" rows="2" maxlength="600" placeholder="'
-    +(sala.lang==='es'?ui('Escribe en español…','스페인어로 쓰세요…'):ui('한국어로 쓰세요…','한국어로 쓰세요…'))+'">'+esc(sala.input)+'</textarea></label>'
+    +(sala.lang==='es'?ui('Escribe en español…','스페인어로 쓰세요…','Write in Spanish…'):sala.lang==='en'?ui('Write in English…','영어로 쓰세요…','Write in English…'):ui('한국어로 쓰세요…','한국어로 쓰세요…','한국어로 쓰세요…'))+'">'+esc(sala.input)+'</textarea></label>'
     +'<div class="dos">'
-    +'<button type="button" class="btn-rojo'+(sala.listening?' listening':'')+'" data-act="sala-mic" '+(sala.busy?'disabled':'')+' aria-label="'+(sala.listening?ui('Parar el micrófono','마이크 멈추기'):ui('Hablar en mi idioma y enviarlo traducido','내 언어로 말하면 번역해서 보내요'))+'">'+icon('mic',22)+' '+(sala.listening?ui('Escuchando… toca para parar','듣는 중… 눌러서 멈추기'):ui('Hablar · 말하기','말하기'))+'</button>'
-    +'<button type="button" class="btn-grande" data-act="sala-send" '+(sala.busy?'disabled':'')+' aria-label="'+ui('Traducir y enviar el texto a la otra persona','번역해서 상대에게 보내기')+'">'+icon('send',22)+' '+(sala.busy?ui('Traduciendo…','번역 중…'):ui('Enviar · 보내기','보내기'))+'</button>'
+    +'<button type="button" class="btn-rojo'+(sala.listening?' listening':'')+'" data-act="sala-mic" '+(sala.busy?'disabled':'')+' aria-label="'+(sala.listening?ui('Parar el micrófono','마이크 멈추기'):ui('Hablar en mi idioma y enviarlo traducido','내 언어로 말하면 번역해서 보내요'))+'">'+icon('mic',22)+' '+(sala.listening?ui('Escuchando… toca para parar','듣는 중… 눌러서 멈추기','Listening… tap to stop'):ui('Hablar · 말하기 · Speak','말하기','Speak · Hablar'))+'</button>'
+    +'<button type="button" class="btn-grande" data-act="sala-send" '+(sala.busy?'disabled':'')+' aria-label="'+ui('Traducir y enviar el texto a la otra persona','번역해서 상대에게 보내기')+'">'+icon('send',22)+' '+(sala.busy?ui('Traduciendo…','번역 중…'):ui('Enviar · 보내기 · Send','보내기','Send · Enviar'))+'</button>'
     +'</div></div>';
   return html;
 }
@@ -3698,8 +3782,16 @@ document.addEventListener('click',function(e){
         function(listening){buscarEscuchando=listening;if(tab==='frases')render();});
     }
   }
+  else if(act==='tr-from'||act==='tr-to'){
+    var chosen=t.getAttribute('data-lang');
+    if(langOk(chosen)){
+      if(act==='tr-from'){tr.from=chosen;if(tr.to===chosen)tr.to=defaultOther(chosen);}
+      else{tr.to=chosen;if(tr.from===chosen)tr.from=defaultOther(chosen);}
+      trSaveLangs();tr.error='';tr.suggestion=null;render();
+    }
+  }
   else if(act==='tr-swap'){
-    tr.dir=tr.dir==='es-ko'?'ko-es':'es-ko';
+    var tmpLang=tr.from;tr.from=tr.to;tr.to=tmpLang;trSaveLangs();
     if(tr.result){tr.input=tr.result.translation;tr.result=null;}
     tr.error='';tr.suggestion=null;render();
   }
@@ -3707,7 +3799,7 @@ document.addEventListener('click',function(e){
     if(tr.dictListening){stopDictation();tr.dictListening=false;render();}
     else{
       tr.dictError='';
-      dictar(tr.dir==='es-ko'?'es-ES':'ko-KR',function(text){
+      dictar(speechLang(tr.from),function(text){
         tr.input=tr.input?tr.input+' '+text:text;tr.dictListening=false;render();
       },function(err){tr.dictError=err;tr.dictListening=false;render();},
       function(listening){tr.dictListening=listening;if(tab==='traductor')render();});
@@ -3715,7 +3807,8 @@ document.addEventListener('click',function(e){
   }
   else if(act==='tr-traducir')runTranslate();
   else if(act==='ui-lang'){
-    uiLang=uiLang==='ko'?'es':'ko';
+    var uiChosen=t.getAttribute('data-lang');
+    uiLang=langOk(uiChosen)?uiChosen:(uiLang==='ko'?'es':'ko');
     storeSet('coreano-ui-lang-v1',uiLang);
     chatDeleteDone=false;
     render();
@@ -3746,14 +3839,14 @@ document.addEventListener('click',function(e){
       var entries=[];
       if(chatDeleteSala){
         sala.messages.forEach(function(m){
-          entries.push({direction:m.fromLang==='es'?'es-ko':'ko-es',source:m.original,result:m.translation});
+          entries.push({direction:m.fromLang+'-'+(m.toLang||defaultOther(m.fromLang)),source:m.original,result:m.translation});
         });
         sala.messages=[];sala.clearWarned=false;sala.error='';
         salaSave();
       }
       if(chatDeleteConv){
         conv.turns.forEach(function(turn){
-          entries.push({direction:turn.from==='es'?'es-ko':'ko-es',source:turn.original,result:turn.translation});
+          entries.push({direction:turn.from+'-'+(turn.to||defaultOther(turn.from)),source:turn.original,result:turn.translation});
         });
         conv.turns=[];conv.interim='';
       }
@@ -3772,6 +3865,16 @@ document.addEventListener('click',function(e){
     }
   }
   else if(act==='tr-borrar-historial'){chatHistoryOpen=true;chatDeleteDone=false;render();window.scrollTo(0,0);}
+  else if(act==='conv-mine'||act==='conv-other'){
+    var convChosen=t.getAttribute('data-lang');
+    if(langOk(convChosen)){
+      if(act==='conv-mine'){conv.mine=convChosen;if(conv.other===convChosen)conv.other=defaultOther(convChosen);}
+      else{conv.other=convChosen;if(conv.mine===convChosen)conv.mine=defaultOther(convChosen);}
+      convSaveLangs();
+      if(!conv.active)conv.lang=conv.mine;
+      render();
+    }
+  }
   else if(act==='conv-start')convStart();
   else if(act==='conv-pause')convPause();
   else if(act==='conv-resume')convResume();
@@ -3786,7 +3889,7 @@ document.addEventListener('click',function(e){
     }
   }
   else if(act==='sala-lang'){
-    sala.lang=t.getAttribute('data-lang')==='ko'?'ko':'es';
+    sala.lang=langOk(t.getAttribute('data-lang'))?t.getAttribute('data-lang'):'es';
     storeSet('coreano-sala-idioma',sala.lang);
     /* Mi idioma manda en la interfaz: si entra en coreano, la
        pantalla se pone en coreano; si en español, en español. El

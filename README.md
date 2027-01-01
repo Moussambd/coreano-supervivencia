@@ -1,8 +1,8 @@
 # Coreano de supervivencia — app instalable (GitHub Pages)
 
 La app entera: 1725 tarjetas y frases en coreano para Seúl,
-traductor español↔coreano, conversación de un toque y entre dos
-móviles (sala con código/enlace), estudiar, pronunciar con nota,
+traductor español/coreano/inglés, conversación de un toque y entre dos
+móviles (sala con código/enlace; cada uno elige español, coreano o inglés), estudiar, pronunciar con nota,
 gramática jugando (18 lecciones) y cámara.
 Tras abrirla una vez con internet, se instala en Android como una
 app más y funciona en modo avión.
@@ -55,11 +55,10 @@ con tarjetas y la gramática jugando.
   cada uno debe abrir la app una vez con internet, aceptar las
   notificaciones y tocar «Probar con pantalla apagada» para
   comprobar que suena con la pantalla apagada.
-- **Traducir interfaz y borrar historial del chat**: en Traductor
-  y en Conversación, el botón «Traducir interfaz · 한국어» pone la
-  pantalla en coreano para la otra persona (y de vuelta en
-  español; elegir «한국어» como mi idioma en la sala también la
-  pone en coreano). La pestaña «Borrar historial del chat» borra,
+- **Idioma de la pantalla y borrar historial del chat**: en Traductor
+  y en Conversación se elige Español / 한국어 / English para la
+  pantalla (elegir mi idioma en la sala también pone la pantalla
+  en ese idioma). La pestaña «Borrar historial del chat» borra,
   con conteos y confirmación, los mensajes de la sala y/o de la
   conversación solo en ese móvil (la sala sigue abierta con el
   mismo código y el otro móvil conserva su copia), y si se marca,
